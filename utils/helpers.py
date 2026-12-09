@@ -1576,7 +1576,9 @@ class DependencyManager:
             # repos, which need >=0.2.8; 0.2.5-0.2.8 changelogs are additive
             # (double-quantized scales, codebook quant, kernel tuning). Same
             # re-verification note as above applies.
-            "sdnq==0.2.8",
+            # Bumped 0.2.8 -> 0.3.0 (2026-12-09) for the OzzyGT Ideogram 4.6 SDNQ repos
+            # (Hadamard, written by 0.3.0); 0.2.9-0.3.0 notes list no breaking changes.
+            "sdnq==0.3.0",
             "stable-audio-tools",
             # Kanade codec for Plapre 3 (deps jsonargparse/vocos come from requirements.txt)
             "kanade-tokenizer @ git+https://github.com/frothywater/kanade-tokenizer.git",
@@ -2050,6 +2052,59 @@ def run_sound_mixdown_sync(output_path, timeout=600.0):
         sequencer_lock_release()
 
 
+def _contains_scene_strip(strip) -> bool:
+    if getattr(strip, "type", "") == "SCENE":
+        return True
+    children = getattr(strip, "strips", None) or getattr(strip, "sequences", None) or []
+    return any(_contains_scene_strip(c) for c in children)
+
+
+def _set_footage_view_transform(scene, strip):
+    """Make a VSE render of *strip* keep the source pixel values.
+
+    bpy.ops.render.render() applies the scene's view transform to the sequencer
+    output. Footage (images, movies) is already display-referred, so AgX/Filmic
+    would grade it a second time (about 8% darker with AgX) and models would
+    receive, and reproduce, the altered colours. SCENE strips keep the user's
+    view transform: there it is the intended tone mapping of the 3D render.
+
+    Returns the previous settings for _restore_view_transform(), or None if
+    nothing was changed.
+    """
+    if _contains_scene_strip(strip):
+        return None
+    view = scene.view_settings
+    saved = {}
+    # "look" depends on the view transform: save it first, restore it after.
+    for name, neutral in (("view_transform", "Standard"), ("look", "None"),
+                          ("exposure", 0.0), ("gamma", 1.0),
+                          ("use_curve_mapping", False), ("use_white_balance", False)):
+        if not hasattr(view, name):
+            continue
+        saved[name] = getattr(view, name)
+    for name, neutral in (("view_transform", "Standard"), ("look", "None"),
+                          ("exposure", 0.0), ("gamma", 1.0),
+                          ("use_curve_mapping", False), ("use_white_balance", False)):
+        if name not in saved:
+            continue
+        try:
+            setattr(view, name, neutral)
+        except (TypeError, AttributeError) as exc:   # e.g. a custom OCIO config
+            print(f"[view transform] could not set {name}={neutral!r}: {exc}")
+    return saved
+
+
+def _restore_view_transform(scene, saved) -> None:
+    if not saved:
+        return
+    view = scene.view_settings
+    for name, value in saved.items():   # insertion order: view_transform before look
+        try:
+            setattr(view, name, value)
+        except (TypeError, AttributeError) as exc:
+            print(f"[view transform] could not restore {name}={value!r}: {exc}")
+
+
 def get_render_strip(self, context, strip, meta_strip=None):
     """Render selected strip to hard-disk. Returns the new strip object or None."""
     
@@ -2090,8 +2145,10 @@ def get_render_strip(self, context, strip, meta_strip=None):
     os.makedirs(rendered_dir, exist_ok=True)
     
     safe_name = re.sub(r'[^\w]', '', strip.name)
+    orig_view = None
     
     try:
+        orig_view = _set_footage_view_transform(vse_scene, target)
         if strip.type == "SOUND":
             output_path = os.path.abspath(os.path.join(rendered_dir, f"{safe_name}_{render_start:06d}.wav"))
             run_sound_mixdown_sync(output_path)
@@ -2127,6 +2184,7 @@ def get_render_strip(self, context, strip, meta_strip=None):
             
     finally:
         # 4. RESTORE STATE
+        _restore_view_transform(vse_scene, orig_view)
         for s, state in orig_mute_states.items():
             if s: s.mute = state
         vse_scene.frame_start = orig_f_start
@@ -2548,7 +2606,9 @@ def render_strip_to_path(context, strip, image_output=False, downscale_pct=100.0
     # pumps the event loop, so without this the render-queue timer could fire and
     # insert/start a job underneath the in-progress render → access violation.
     sequencer_lock_acquire()
+    orig_view = None
     try:
+        orig_view = _set_footage_view_transform(vse_scene, strip)
         if strip.type == "SOUND":
             output_path = os.path.abspath(
                 os.path.join(rendered_dir, f"{safe_name}_{render_start:06d}.wav"))
@@ -2643,6 +2703,7 @@ def render_strip_to_path(context, strip, image_output=False, downscale_pct=100.0
         vse_scene.render.resolution_y          = orig_res_y
         vse_scene.render.resolution_percentage = orig_res_pct
         vse_scene.camera = orig_camera
+        _restore_view_transform(vse_scene, orig_view)
         _restore_strip_transform(strip, orig_transform)
 
     if output_path and os.path.exists(output_path):
@@ -2780,7 +2841,9 @@ def render_meta_child_to_path(context, meta_strip, child_strip, image_output=Fal
     # bpy.ops.render.render() below pumps the event loop; hold the sequencer lock
     # so the render-queue timer can't insert a strip underneath the render.
     sequencer_lock_acquire()
+    orig_view = None
     try:
+        orig_view = _set_footage_view_transform(vse_scene, child_strip)
         if child_strip.type == "SOUND":
             output_path = os.path.abspath(
                 os.path.join(rendered_dir, f"{safe_name}_{render_start:06d}_meta_audio.wav"))
@@ -2912,6 +2975,7 @@ def render_meta_child_to_path(context, meta_strip, child_strip, image_output=Fal
         vse_scene.render.resolution_x          = orig_res_x
         vse_scene.render.resolution_y          = orig_res_y
         vse_scene.render.resolution_percentage = orig_res_pct
+        _restore_view_transform(vse_scene, orig_view)
         _restore_strip_transform(child_strip, orig_transform)
 
     if output_path and os.path.exists(output_path):
@@ -4537,6 +4601,25 @@ class SEQUENCER_OT_redo_from_metadata(bpy.types.Operator):
                 except Exception:
                     pass
 
+        # Ideogram 4.6 dev — reset every setting for an Ideogram 4.6 strip (missing
+        # keys → default). Layout boxes ride the prompt, reference strip names
+        # ride klein_strip_N (both restored above).
+        if str(model or "") == "ideogram-ai/Ideogram-4.6-dev" and hasattr(scene, "ideo46_weights"):
+            for _attr, _def in (
+                ("ideo46_weights",   "sdnq8"),
+                ("ideo46_match_ref", True),
+                ("ideo46_snapback",  True),
+            ):
+                _v = _get(_attr)
+                if _v is None:
+                    _v = _def
+                elif isinstance(_def, bool):
+                    _v = str(_v).lower() in ("true", "1", "yes")
+                try:
+                    setattr(scene, _attr, _v)
+                except Exception:
+                    pass
+
         # MiniMax H3 Image — reset every setting for an H3 Image strip (missing
         # keys → default). Reference strip names ride klein_strip_N (restored above).
         if str(model or "") == "MiniMaxAI/MiniMax-H3-Image" and hasattr(scene, "h3img_weights"):
@@ -4734,6 +4817,7 @@ class AI_Metadata_PT_Panel(bpy.types.Panel):
             "fibo2_weights", "fibo2_render_text", "fibo2_font_path",
             "mossimg_weights", "mossimg_guidance_mode", "mossimg_skip_layers",
             "mossimg_slg_scale", "mossimg_shift",
+            "ideo46_weights", "ideo46_match_ref", "ideo46_snapback",
             "h3img_weights", "h3img_text_encoder", "h3img_min_area", "h3img_crop_refs", "h3img_prompt_expansion", "h3img_pe_aspect",
             "h3img_pe_quant", "h3img_final_prompt", "h3_text_encoder",
             "plapre_speaker", "plapre_sentence_pause", "plapre_max_pause",
@@ -4759,6 +4843,8 @@ class AI_Metadata_PT_Panel(bpy.types.Panel):
             "mossimg_weights": "Weights", "mossimg_guidance_mode": "Layer Guidance",
             "mossimg_skip_layers": "Skip Layers", "mossimg_slg_scale": "SLG Scale",
             "mossimg_shift": "Shift",
+            "ideo46_weights": "Weights", "ideo46_match_ref": "Output Size of Image 1",
+            "ideo46_snapback": "Snapback",
             "h3img_weights": "Weights", "h3img_text_encoder": "Text Encoder", "h3img_min_area": "Min Area",
             "h3img_crop_refs": "Crop Refs", "h3img_prompt_expansion": "Prompt Expansion", "h3img_pe_aspect": "Suggested Aspect",
             "h3img_pe_quant": "Expander Quant", "h3_text_encoder": "Text Encoder", "h3img_final_prompt": "Final Prompt",

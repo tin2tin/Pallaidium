@@ -118,6 +118,16 @@ _MOSSIMG_CARDS = (
     "OpenMOSS-Team/MOSS-Image-SFT",
 )
 
+# Ideogram 4.6 dev settings carried through the queue: (name, default).
+# The reference images ride the input strip + shared klein_strip_N pickers; the
+# layout boxes ride the prompt text itself.
+_IDEO46_DEFAULTS = (
+    ("ideo46_weights",   "sdnq8"),
+    ("ideo46_match_ref", True),
+    ("ideo46_snapback",  True),
+)
+_IDEO46_CARDS = ("ideogram-ai/Ideogram-4.6-dev",)
+
 # MiniMax H3 Image settings carried through the queue: (name, default).
 # The reference images ride the shared klein_strip_N pickers.
 _H3IMG_DEFAULTS = (
@@ -408,6 +418,11 @@ class RenderQueueJob(PropertyGroup):
     mossimg_skip_layers:     StringProperty(default="22")
     mossimg_slg_scale:       FloatProperty(default=3.0)
     mossimg_shift:           FloatProperty(default=5.0)
+
+    # Ideogram 4.6 dev (see _IDEO46_DEFAULTS)
+    ideo46_weights:          StringProperty(default="sdnq8")
+    ideo46_match_ref:        BoolProperty(default=True)
+    ideo46_snapback:         BoolProperty(default=True)
 
     # MiniMax H3 Image (see _H3IMG_DEFAULTS)
     h3img_weights:           StringProperty(default="sdnq4")
@@ -848,6 +863,7 @@ def _run_job(snapshot: dict, result_queue, cancel_event, progress_store) -> None
             **{_k: snapshot.get(_k, _d) for _k, _d in _FLUX3_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _FIBO2_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _MOSSIMG_DEFAULTS},
+            **{_k: snapshot.get(_k, _d) for _k, _d in _IDEO46_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _H3IMG_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _PLAPRE_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _ROBIN_DEFAULTS},
@@ -1390,6 +1406,7 @@ def _run_job(snapshot: dict, result_queue, cancel_event, progress_store) -> None
             **{_k: snapshot.get(_k, _d) for _k, _d in _FLUX3_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _FIBO2_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _MOSSIMG_DEFAULTS},
+            **{_k: snapshot.get(_k, _d) for _k, _d in _IDEO46_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _H3IMG_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _PLAPRE_DEFAULTS},
             **{_k: snapshot.get(_k, _d) for _k, _d in _ROBIN_DEFAULTS},
@@ -1882,6 +1899,7 @@ class SEQUENCER_OT_add_to_queue(Operator):
             **{_k: getattr(scene, _k, _d) for _k, _d in _FLUX3_DEFAULTS},
             **{_k: getattr(scene, _k, _d) for _k, _d in _FIBO2_DEFAULTS},
             **{_k: getattr(scene, _k, _d) for _k, _d in _MOSSIMG_DEFAULTS},
+            **{_k: getattr(scene, _k, _d) for _k, _d in _IDEO46_DEFAULTS},
             **{_k: getattr(scene, _k, _d) for _k, _d in _H3IMG_DEFAULTS},
             **{_k: getattr(scene, _k, _d) for _k, _d in _PLAPRE_DEFAULTS},
             **{_k: getattr(scene, _k, _d) for _k, _d in _ROBIN_DEFAULTS},
@@ -2657,6 +2675,7 @@ def _queue_start_job(scene, job) -> None:
         *(_k for _k, _d in _FLUX3_DEFAULTS),
         *(_k for _k, _d in _FIBO2_DEFAULTS),
         *(_k for _k, _d in _MOSSIMG_DEFAULTS),
+        *(_k for _k, _d in _IDEO46_DEFAULTS),
         *(_k for _k, _d in _H3IMG_DEFAULTS),
         *(_k for _k, _d in _PLAPRE_DEFAULTS),
         *(_k for _k, _d in _ROBIN_DEFAULTS),
@@ -3365,6 +3384,11 @@ def _queue_insert_strip(scene, result: dict) -> None:
                     if isinstance(_def, float):
                         _v = round(float(_v), 4)
                     extra_meta[_k] = _v
+            # Ideogram 4.6 dev — settings always written so Redo resets every one
+            # (the reference strip names ride klein_strip_N, the layout the prompt).
+            if result.get("model_card", "") in _IDEO46_CARDS:
+                for _k, _def in _IDEO46_DEFAULTS:
+                    extra_meta[_k] = result.get(_k, _def)
             # MiniMax H3 Image — settings always written so Redo resets every one
             # (the reference strip names ride klein_strip_N); the expanded prompt
             # only when it differs from the typed prompt.
@@ -3775,6 +3799,13 @@ class SEQUENCER_OT_redo_from_job(Operator):
         # MOSS-Image settings
         if hasattr(scene, "mossimg_weights"):
             for _k, _d in _MOSSIMG_DEFAULTS:
+                try:
+                    setattr(scene, _k, getattr(job, _k))
+                except Exception:
+                    pass
+        # Ideogram 4.6 dev settings
+        if hasattr(scene, "ideo46_weights"):
+            for _k, _d in _IDEO46_DEFAULTS:
                 try:
                     setattr(scene, _k, getattr(job, _k))
                 except Exception:

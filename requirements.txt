@@ -77,8 +77,8 @@ opt_einsum==3.4.0
 safetensors==0.8.0
 peft==0.18.0
 accelerate==1.12.0
-tokenizers==0.22.0
-transformers==5.9.0 ##==4.57.6 version for Hviske
+tokenizers==0.23.3
+transformers==5.18.0 ##>=5.18 for Ideogram46Pipeline (was 5.9.0; ==4.57.6 version for Hviske)
 pyannote.core
 pyannote.database
 pyannote.metrics

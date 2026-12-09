@@ -1478,6 +1478,38 @@ def register():
         description="Flow-matching timestep shift (5 recommended). Higher spends more steps on composition",
     )
 
+    # Ideogram 4.6 dev (reference images ride the input strip + klein_strip_N pickers;
+    # layout boxes ride the prompt text, written by the Box Editor)
+    bpy.types.Scene.ideo46_weights = bpy.props.EnumProperty(
+        name="Weights",
+        items=[
+            ("sdnq8", "SDNQ 8-bit", "OzzyGT's pre-quantized 8-bit transformer and text encoder (~19 GB "
+                                    "download; resident from 26 GB VRAM, component offload below)"),
+            ("sdnq4", "SDNQ 4-bit", "OzzyGT's pre-quantized 4-bit transformer and text encoder (~12 GB "
+                                    "download; resident from 18 GB VRAM)"),
+            ("bf16",  "BF16 (Official)", "Full-precision official weights (38 GB download, component "
+                                         "offload). Gated: accept the license and set an HF token"),
+        ],
+        default="sdnq8",
+        description="Ideogram 4.6 weight source. Changing it reloads the model",
+    )
+    bpy.types.Scene.ideo46_match_ref = bpy.props.BoolProperty(
+        name="Output Size of Image 1",
+        default=True,
+        description=(
+            "With reference images, generate at the size of image 1 (the input strip, else the first "
+            "Ref.), as the model is trained to. Off: use the panel resolution (snapback is then skipped)"
+        ),
+    )
+    bpy.types.Scene.ideo46_snapback = bpy.props.BoolProperty(
+        name="Snapback",
+        default=True,
+        description=(
+            "After an edit, paste back image 1's pixels wherever the edit changed nothing, with a "
+            "feathered seam. Needs opencv-python"
+        ),
+    )
+
     # MiniMax H3 Image (reference images ride the klein_strip_N pickers; the prompt
     # names them <Picture 1>, <Picture 2>, ...)
     bpy.types.Scene.h3img_weights = bpy.props.EnumProperty(
@@ -1936,6 +1968,9 @@ def unregister():
             delattr(bpy.types.Scene, _prop)
     for _prop in ("mossimg_weights", "mossimg_guidance_mode", "mossimg_skip_layers",
                   "mossimg_slg_scale", "mossimg_shift"):
+        if hasattr(bpy.types.Scene, _prop):
+            delattr(bpy.types.Scene, _prop)
+    for _prop in ("ideo46_weights", "ideo46_match_ref", "ideo46_snapback"):
         if hasattr(bpy.types.Scene, _prop):
             delattr(bpy.types.Scene, _prop)
     for _prop in ("h3img_weights", "h3img_text_encoder", "h3img_min_area", "h3img_crop_refs", "h3img_prompt_expansion",
