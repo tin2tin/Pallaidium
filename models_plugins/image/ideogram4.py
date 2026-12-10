@@ -238,9 +238,12 @@ class Ideogram4Plugin(ModelPlugin):
 
         prompt_upsampling = getattr(scene, "ideogram_prompt_upsampling", False)
 
+        # Box Editor change tracking is for Ideogram 4.6 edits; keep it out of this prompt.
+        from ...utils.ideogram46_caption import strip_tracking
+
         self.set_phase(inputs, "Generating")
         result = pipe_obj["pipe"](
-            prompt=inputs.prompt,
+            prompt=strip_tracking(inputs.prompt),
             height=inputs.height,
             width=inputs.width,
             num_inference_steps=inputs.steps,

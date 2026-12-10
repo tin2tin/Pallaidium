@@ -4609,6 +4609,8 @@ class SEQUENCER_OT_redo_from_metadata(bpy.types.Operator):
                 ("ideo46_weights",   "sdnq8"),
                 ("ideo46_match_ref", True),
                 ("ideo46_snapback",  True),
+                ("ideo46_recast",    False),
+                *((f"ideo46_role_{_n}", "") for _n in range(1, 10)),
             ):
                 _v = _get(_attr)
                 if _v is None:
@@ -4817,7 +4819,8 @@ class AI_Metadata_PT_Panel(bpy.types.Panel):
             "fibo2_weights", "fibo2_render_text", "fibo2_font_path",
             "mossimg_weights", "mossimg_guidance_mode", "mossimg_skip_layers",
             "mossimg_slg_scale", "mossimg_shift",
-            "ideo46_weights", "ideo46_match_ref", "ideo46_snapback",
+            "ideo46_weights", "ideo46_match_ref", "ideo46_snapback", "ideo46_recast",
+            *(f"ideo46_role_{_n}" for _n in range(1, 10)),
             "h3img_weights", "h3img_text_encoder", "h3img_min_area", "h3img_crop_refs", "h3img_prompt_expansion", "h3img_pe_aspect",
             "h3img_pe_quant", "h3img_final_prompt", "h3_text_encoder",
             "plapre_speaker", "plapre_sentence_pause", "plapre_max_pause",
@@ -4844,7 +4847,8 @@ class AI_Metadata_PT_Panel(bpy.types.Panel):
             "mossimg_skip_layers": "Skip Layers", "mossimg_slg_scale": "SLG Scale",
             "mossimg_shift": "Shift",
             "ideo46_weights": "Weights", "ideo46_match_ref": "Output Size of Image 1",
-            "ideo46_snapback": "Snapback",
+            "ideo46_snapback": "Snapback", "ideo46_recast": "Recast",
+            **{f"ideo46_role_{_n}": f"Role Ref. {_n}" for _n in range(1, 10)},
             "h3img_weights": "Weights", "h3img_text_encoder": "Text Encoder", "h3img_min_area": "Min Area",
             "h3img_crop_refs": "Crop Refs", "h3img_prompt_expansion": "Prompt Expansion", "h3img_pe_aspect": "Suggested Aspect",
             "h3img_pe_quant": "Expander Quant", "h3_text_encoder": "Text Encoder", "h3img_final_prompt": "Final Prompt",

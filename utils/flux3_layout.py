@@ -124,6 +124,8 @@ def ideogram_to_flux3(data: dict, edit=None) -> str:
     used = {r["id"] for r in regions}
     counters = {"obj": 0, "text": 0}
     for elem in comp.get("elements") or []:
+        if elem.get("remove") and not elem.get("src_bbox"):
+            continue   # removed in the Box Editor, and no source box to say from where
         kind = "text" if elem.get("type") == "text" else "obj"
         rid = (elem.get("id") or "").strip()
         if not rid or rid in used:

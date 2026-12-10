@@ -21,6 +21,11 @@ become a compositional caption for text-to-image, and an instruction caption
 (boxes -> position words, source boxes -> keep / move / remove) for edits; see
 utils/ideogram46_caption.py. Plain text goes to the model as typed.
 
+Recast (scene.ideo46_recast): image 1 is a still or a contact sheet; each Ref.
+with a role (scene.ideo46_role_N: "man", "woman", "location", ...) replaces that
+person or the surroundings. Every still is edited on its own, in one job, and
+pasted back; see utils/ideogram46_recast.py.
+
 Not wired yet: Ideogram's magic prompt (Qwen3-VL + LoRA on the text encoder).
 """
 
@@ -52,6 +57,8 @@ _MAX_REF_TOKENS = 20480         # pipeline limit per prompt, one token per 32x32
 _MIN_SIDE, _MAX_SIDE = 256, 8192
 _MAX_PIXELS = 4096 * 4096
 _MAX_ASPECT = 6.0
+_STILL_SIDE = 1536              # Recast: long side each still is edited at
+_SHEET_SIDE = 4096              # Recast: largest side of the reassembled sheet
 
 
 def _sdnq_version_ok() -> None:
@@ -224,6 +231,15 @@ class Ideogram46Plugin(ModelPlugin):
             col.prop(scene, "input_strips", text="Input")
         except Exception:
             pass
+        col.prop(scene, "ideo46_recast")
+        recast = scene.ideo46_recast
+        if recast:
+            hint = col.box().column(align=True)
+            hint.label(text="Input strip (or a Ref. without role): the source")
+            hint.label(text="Roles: man, woman, location: describe the place")
+            hint.label(text="Prompt, one number per still, left to right:")
+            hint.label(text="1: the woman looks left; the man is seen from behind")
+            hint.label(text="2: keep")
         if vse_scene.sequence_editor is None:
             return True
         for i in range(1, scene.klein_visible_strips + 1):
@@ -237,6 +253,8 @@ class Ideogram46Plugin(ModelPlugin):
                 if scene.klein_visible_strips > 3:
                     row.operator("object.klein_hide_strip", text="", icon="REMOVE").strip_index = i
                 row.operator("object.klein_add_strip", text="", icon="ADD")
+            if recast:
+                col.prop(scene, f"ideo46_role_{i}", text="Role")
         return True
 
     def needs_hf_token(self, context) -> bool:
@@ -246,9 +264,11 @@ class Ideogram46Plugin(ModelPlugin):
         scene = context.scene
         sub = col.column(align=True)
         sub.prop(scene, "ideo46_weights", text="Weights")
-        sub.prop(scene, "ideo46_match_ref", text="Output Size of Image 1")
+        size = sub.row()
+        size.active = not scene.ideo46_recast  # Recast keeps the source layout
+        size.prop(scene, "ideo46_match_ref", text="Output Size of Image 1")
         snap = sub.row()
-        snap.active = scene.ideo46_match_ref
+        snap.active = scene.ideo46_match_ref or scene.ideo46_recast
         snap.prop(scene, "ideo46_snapback", text="Snapback")
         self._draw_download_info(col, context)
 
@@ -280,8 +300,8 @@ class Ideogram46Plugin(ModelPlugin):
 
     # ------------------------------------------------------------------ generate
 
-    @staticmethod
-    def _reference_images(inputs: ModelInputs, scene) -> list:
+    @classmethod
+    def _reference_images(cls, inputs: ModelInputs, scene) -> list:
         from PIL import Image as _PILImage
         refs = [inputs.image.convert("RGB")] if inputs.image is not None else []
         for n in range(1, 10):
@@ -295,7 +315,13 @@ class Ideogram46Plugin(ModelPlugin):
         if len(refs) > _MAX_REFS:
             print(f"Ideogram 4.6: {len(refs)} references, keeping the first {_MAX_REFS}")
             refs = refs[:_MAX_REFS]
+        return cls._fit_refs(refs)
 
+    @staticmethod
+    def _fit_refs(refs: list) -> list:
+        """Resize references to what the pipeline accepts."""
+        from PIL import Image as _PILImage
+        refs = list(refs)
         for i, img in enumerate(refs):
             w, h = img.size
             if max(w, h) / min(w, h) > _MAX_ASPECT:
@@ -319,6 +345,8 @@ class Ideogram46Plugin(ModelPlugin):
         from ...utils.ideogram46_caption import to_ideogram46_prompt
 
         pipe = pipe_obj["pipe"]
+        if getattr(scene, "ideo46_recast", False):
+            return self._recast(pipe, inputs, scene)
         refs = self._reference_images(inputs, scene)
         prompt = to_ideogram46_prompt(inputs.prompt, len(refs))
         if prompt != inputs.prompt:
@@ -369,3 +397,115 @@ class Ideogram46Plugin(ModelPlugin):
             from PIL import Image as _PILImage
             image = image.resize(final_size, _PILImage.Resampling.BICUBIC)
         return image
+
+    # ------------------------------------------------------------------ recast
+
+    @staticmethod
+    def _recast_inputs(inputs: ModelInputs, scene):
+        """(source, people, location): people = [(name, look, image)], location = (look, image)."""
+        from PIL import Image as _PILImage
+        from ...utils.ideogram46_recast import parse_role, is_location
+
+        source = inputs.image.convert("RGB") if inputs.image is not None else None
+        people, location = [], None
+        for n in range(1, 10):
+            path = getattr(scene, f"klein_strip_{n}_path", "")
+            if not path:
+                continue
+            try:
+                img = _PILImage.open(path).convert("RGB")
+            except Exception as exc:
+                raise RuntimeError(f"Ideogram 4.6 Recast: Ref. {n} could not be opened ({exc})") from exc
+            name, look = parse_role(getattr(scene, f"ideo46_role_{n}", ""))
+            if not name:
+                if source is None:
+                    source = img
+                else:
+                    print(f"Ideogram 4.6 Recast: Ref. {n} has no role, ignored")
+            elif is_location(name):
+                location = (look, img)
+            else:
+                people.append((name, look, img))
+        if source is None:
+            raise RuntimeError("Ideogram 4.6 Recast needs a source: an input strip, or a Ref. with an empty Role.")
+        if not people and location is None:
+            raise RuntimeError("Ideogram 4.6 Recast: give at least one Ref. a Role (e.g. man, woman or location).")
+        return source, people, location
+
+    def _recast(self, pipe, inputs: ModelInputs, scene):
+        import torch
+        from PIL import Image as _PILImage
+        from ...utils import ideogram46_recast as rc
+
+        source, people, location = self._recast_inputs(inputs, scene)
+        if location and not location[0]:
+            print("Ideogram 4.6 Recast: the location has no description, so the model may keep the old "
+                  "background. Write it in the Role, e.g. 'location: white columns, glass dome, ferns'")
+
+        layout = rc.boxes_from_layout(inputs.prompt, source.width, source.height)
+        if layout:
+            stills = layout
+        else:
+            common, notes = rc.parse_notes(inputs.prompt)
+            boxes = rc.find_stills(source)
+            stills = [(box, ". ".join(t for t in (common, notes.get(i, "")) if t) if not rc.is_keep(notes.get(i, ""))
+                       else notes[i]) for i, box in enumerate(boxes, 1)]
+            extra = sorted(n for n in notes if not 1 <= n <= len(boxes))
+            if extra:
+                print(f"Ideogram 4.6 Recast: found {len(boxes)} still(s), ignoring note(s) for {extra}")
+
+        # Size each still is edited at, and the scale of the reassembled sheet.
+        sizes = []
+        for (x0, y0, x1, y1), _note in stills:
+            s = max(1.0, _STILL_SIDE / max(x1 - x0, y1 - y0))
+            sizes.append(_fit_size((x1 - x0) * s, (y1 - y0) * s))
+        scales = sorted(w / (box[2] - box[0]) for (w, _h), (box, _n) in zip(sizes, stills))
+        scale = max(1.0, min(scales[len(scales) // 2], _SHEET_SIDE / max(source.size)))
+        sheet = source.resize((round(source.width * scale), round(source.height * scale)),
+                              _PILImage.Resampling.LANCZOS)
+
+        steps = max(1, int(inputs.steps))
+        guidance = float(inputs.guidance)
+        todo = [i for i, (_box, note) in enumerate(stills) if not rc.is_keep(note)]
+        print(f"Ideogram 4.6 Recast: {len(stills)} still(s), editing {len(todo)}; cast: "
+              f"{', '.join(p[0] for p in people) or 'unchanged'}; location: {'yes' if location else 'unchanged'}")
+
+        for done, i in enumerate(todo):
+            if inputs.should_cancel is not None and inputs.should_cancel():
+                break
+            box, note = stills[i]
+            cast = rc.present_roles(people, note)
+            # build_caption only orders the third field, so it can carry images.
+            prompt, images = rc.build_caption(cast, location, note)
+            still = source.crop(box).resize(sizes[i], _PILImage.Resampling.LANCZOS)
+            self.set_phase(inputs, f"Still {done + 1}/{len(todo)}")
+            print(f"Ideogram 4.6 Recast: still {i + 1} at {sizes[i][0]}x{sizes[i][1]}: {prompt}")
+
+            def _step(_pipe, step, _timestep, callback_kwargs, _done=done):
+                if inputs.progress_fn is not None:
+                    inputs.progress_fn(_done * steps + step + 1, len(todo) * steps)
+                return callback_kwargs
+
+            kwargs = dict(
+                prompt=prompt,
+                reference_images=[self._fit_refs([still] + images)],
+                num_inference_steps=steps,
+                guidance_scale=guidance if guidance > 1.0 else 1.0,
+                snapback=bool(getattr(scene, "ideo46_snapback", True)),
+                callback_on_step_end=_step,
+            )
+            if guidance > 1.0 and inputs.neg_prompt:
+                kwargs["negative_prompt"] = inputs.neg_prompt
+            if inputs.seed != 0:
+                kwargs["generator"] = torch.Generator().manual_seed(inputs.seed)
+            try:
+                result = pipe(**kwargs).images[0].convert("RGB")
+            except ImportError as exc:
+                if "opencv" in str(exc).lower():
+                    raise RuntimeError("Ideogram 4.6: snapback needs opencv-python — turn Snapback off "
+                                       "or run Install Dependencies.") from exc
+                raise
+
+            x0, y0, x1, y1 = (round(v * scale) for v in box)
+            sheet.paste(result.resize((x1 - x0, y1 - y0), _PILImage.Resampling.LANCZOS), (x0, y0))
+        return sheet

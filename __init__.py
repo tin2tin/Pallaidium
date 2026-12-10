@@ -1509,6 +1509,23 @@ def register():
             "feathered seam. Needs opencv-python"
         ),
     )
+    bpy.types.Scene.ideo46_recast = bpy.props.BoolProperty(
+        name="Recast",
+        default=False,
+        description=(
+            "Keep the composition, poses and gaze of the input image (a still or a contact sheet) and "
+            "replace its people and location with the references. Each still is edited on its own"
+        ),
+    )
+    for _n in range(1, 10):
+        setattr(bpy.types.Scene, f"ideo46_role_{_n}", bpy.props.StringProperty(
+            name="Role",
+            description=(
+                "Recast: who or what this reference replaces, e.g. man, woman or location. Add a short "
+                "description after a colon (man: black hair, white fringe). A location needs one, or the "
+                "old background tends to stay. Empty: this is the source"
+            ),
+        ))
 
     # MiniMax H3 Image (reference images ride the klein_strip_N pickers; the prompt
     # names them <Picture 1>, <Picture 2>, ...)
@@ -1970,7 +1987,8 @@ def unregister():
                   "mossimg_slg_scale", "mossimg_shift"):
         if hasattr(bpy.types.Scene, _prop):
             delattr(bpy.types.Scene, _prop)
-    for _prop in ("ideo46_weights", "ideo46_match_ref", "ideo46_snapback"):
+    for _prop in ("ideo46_weights", "ideo46_match_ref", "ideo46_snapback", "ideo46_recast",
+                  *(f"ideo46_role_{_n}" for _n in range(1, 10))):
         if hasattr(bpy.types.Scene, _prop):
             delattr(bpy.types.Scene, _prop)
     for _prop in ("h3img_weights", "h3img_text_encoder", "h3img_min_area", "h3img_crop_refs", "h3img_prompt_expansion",

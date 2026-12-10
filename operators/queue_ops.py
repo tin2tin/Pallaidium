@@ -125,6 +125,8 @@ _IDEO46_DEFAULTS = (
     ("ideo46_weights",   "sdnq8"),
     ("ideo46_match_ref", True),
     ("ideo46_snapback",  True),
+    ("ideo46_recast",    False),
+    *((f"ideo46_role_{_n}", "") for _n in range(1, 10)),
 )
 _IDEO46_CARDS = ("ideogram-ai/Ideogram-4.6-dev",)
 
@@ -423,6 +425,16 @@ class RenderQueueJob(PropertyGroup):
     ideo46_weights:          StringProperty(default="sdnq8")
     ideo46_match_ref:        BoolProperty(default=True)
     ideo46_snapback:         BoolProperty(default=True)
+    ideo46_recast:           BoolProperty(default=False)
+    ideo46_role_1:           StringProperty()
+    ideo46_role_2:           StringProperty()
+    ideo46_role_3:           StringProperty()
+    ideo46_role_4:           StringProperty()
+    ideo46_role_5:           StringProperty()
+    ideo46_role_6:           StringProperty()
+    ideo46_role_7:           StringProperty()
+    ideo46_role_8:           StringProperty()
+    ideo46_role_9:           StringProperty()
 
     # MiniMax H3 Image (see _H3IMG_DEFAULTS)
     h3img_weights:           StringProperty(default="sdnq4")
@@ -1055,6 +1067,9 @@ def _run_job(snapshot: dict, result_queue, cancel_event, progress_store) -> None
         progress_store[job_id] = {"progress": 0.10, "phase": "Preparing", "step": 0, "total": 0}
 
         _preserve_dims = getattr(plugin, "preserve_image_dimensions", False)
+        # Ideogram 4.6 Recast splits the source itself: it must not be squashed to the panel size.
+        if model_card in _IDEO46_CARDS and snapshot.get("ideo46_recast"):
+            _preserve_dims = True
         _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".tif", ".exr", ".webp", ".hdr"}
 
         init_image = None
@@ -3187,7 +3202,7 @@ def _queue_insert_strip(scene, result: dict) -> None:
             # name, renamed the PNG, and embedded "// image: <path>" in the JSON.
             # Pass source_image_path="" so apply_florence_json_to_mask reads the
             # path from the embedded comment instead of re-rendering here.
-            apply_florence_json_to_mask(result["text_content"], "")
+            apply_florence_json_to_mask(result["text_content"], "", track=True)
         except Exception as _mex:
             print(f"[Queue] Florence2 mask creation failed: {_mex}")
 

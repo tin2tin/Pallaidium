@@ -1202,7 +1202,7 @@ class SEQUENCER_OT_generate_text(Operator):
             source_path = bpy.path.abspath(scene.movie_path or scene.image_path or "")
             try:
                 from .mask_florence2 import apply_florence_json_to_mask
-                apply_florence_json_to_mask(text, source_path)
+                apply_florence_json_to_mask(text, source_path, track=True)
             except Exception as _mex:
                 _dbg(f"[Florence2Mask] mask creation failed: {_mex}")
 

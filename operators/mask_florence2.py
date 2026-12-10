@@ -111,6 +111,9 @@ class Florence2LayerData(PropertyGroup):
         description="FLUX.3 layout edit: remove this region from the reference instead of moving it",
         default=False,
     )
+    # Change tracking: matches this layer to its element in the mask's baseline.
+    # Empty = a box added after the baseline was taken.
+    f2_uid:      StringProperty()
 
 
 class Florence2MaskProps(PropertyGroup):
@@ -142,6 +145,9 @@ class Florence2MaskProps(PropertyGroup):
         description="Image-wide palette, up to 16 #RRGGBB colors",
     )
     f2_style_json:             StringProperty(name="Style JSON")   # legacy fallback
+    # Change tracking: the layout as it describes the backdrop image (JSON).
+    # Exported as "original"; Ideogram 4.6 edits send only the differences.
+    f2_baseline:               StringProperty()
     f2_layers:                 CollectionProperty(type=Florence2LayerData)
 
 
@@ -178,6 +184,7 @@ def _add_layer_data(mask, layer_name: str, elem: dict) -> "Florence2LayerData":
     item.f2_src_bbox = json.dumps(elem["src_bbox"]) if elem.get("src_bbox") else ""
     item.f2_from_ref = int(elem.get("from_ref", 0) or 0)
     item.f2_remove   = bool(elem.get("remove", False))
+    item.f2_uid      = str(elem.get("uid", "") or "")
     return item
 
 
@@ -384,6 +391,8 @@ def _populate_mask_from_data(mask, data: dict, W: int, H: int) -> None:
     mp.f2_medium     = style.get("medium", "")
     mp.f2_art_style  = style.get("art_style", "")
     _list_to_palette(mp.f2_style_palette, style.get("color_palette") or [])
+    original = data.get("original")
+    mp.f2_baseline = json.dumps(original, ensure_ascii=False) if isinstance(original, dict) else ""
 
     for layer in list(mask.layers):
         mask.layers.remove(layer)
@@ -408,6 +417,7 @@ def _populate_mask_from_data(mask, data: dict, W: int, H: int) -> None:
                 "color_palette": elem.get("color_palette") or [],
                 "id": elem.get("id", ""), "src_bbox": elem.get("src_bbox"),
                 "from_ref": elem.get("from_ref", 0), "remove": elem.get("remove", False),
+                "uid": elem.get("uid", ""),
             })
             cx, cy, hx, hy = _bbox_to_mask(bbox, W, H)
             hx = max(hx, 0.001)
@@ -439,8 +449,28 @@ def _populate_mask_from_data(mask, data: dict, W: int, H: int) -> None:
 # Core: build mask from JSON  (generation callback — always creates new)
 # ---------------------------------------------------------------------------
 
-def apply_florence_json_to_mask(json_str: str, source_image_path: str) -> None:
-    """Parse Ideogram4 JSON, populate a *new* Mask, open in Image Editor. Main thread."""
+def _start_tracking(mask, W: int, H: int) -> None:
+    """Take the current layout as the baseline: from now on it describes the image."""
+    mp = mask.florence2_props
+    mp.f2_baseline = ""
+    number = 0
+    for layer in mask.layers:
+        ld = _get_layer_data(layer, mask)
+        if ld:
+            number += 1
+            ld.f2_uid = f"b{number}"
+            ld.f2_remove = False
+            ld.f2_src_bbox = ""
+    mp.f2_edit_layout = False
+    mp.f2_baseline = json.dumps(_mask_to_json_dict(mask, W, H), ensure_ascii=False)
+
+
+def apply_florence_json_to_mask(json_str: str, source_image_path: str, track: bool = False) -> None:
+    """Parse Ideogram4 JSON, populate a *new* Mask, open in Image Editor. Main thread.
+
+    *track* says the layout describes the backdrop image as it is now (it was
+    just extracted from it, or it generated it): changes are tracked from here.
+    """
     _dbg(f"[Florence2Mask] apply called, source={source_image_path!r}")
 
     clean_json, meta = _parse_commented_json(json_str)
@@ -472,11 +502,19 @@ def apply_florence_json_to_mask(json_str: str, source_image_path: str) -> None:
     elements = data.get("compositional_deconstruction", {}).get("elements", [])
     _dbg(f"[Florence2Mask] {len(elements)} element(s)")
 
+    if track:
+        # What the layout removed is not in the image any more.
+        comp = data.get("compositional_deconstruction") or {}
+        comp["elements"] = [e for e in comp.get("elements") or [] if not e.get("remove")]
+        data.pop("original", None)
+
     # Always load a fresh image datablock (never reuse an existing one)
     img = None
+    has_backdrop = False
     if source_image_path and os.path.isfile(source_image_path):
         try:
             img = bpy.data.images.load(source_image_path)
+            has_backdrop = True
             _dbg(f"[Florence2Mask] Loaded image: {img.name!r}  size={img.size[:]}")
         except Exception as exc:
             _dbg(f"[Florence2Mask] Could not load image: {exc}")
@@ -495,6 +533,8 @@ def apply_florence_json_to_mask(json_str: str, source_image_path: str) -> None:
     _dbg(f"[Florence2Mask] Mask/image: {mask.name!r}")
 
     _populate_mask_from_data(mask, data, W, H)
+    if track and has_backdrop:
+        _start_tracking(mask, W, H)
     _open_mask_in_editor(mask, img)
     _dbg(f"[Florence2Mask] Done — {len(elements)} layer(s) in {mask.name!r}")
 
@@ -686,6 +726,8 @@ class FLORENCE2_PT_mask_panel(Panel):
         box.textbox(mp, "f2_background", placeholder="Background description...")
         box.prop(mp, "f2_edit_layout", text="FLUX.3 Edit Layout (boxes relative to references)")
 
+        _draw_change_tracking(layout, context, mask)
+
         # ── Style description ────────────────────────────────────────────────
         box = layout.box()
         box.label(text="Style", icon="MATERIAL")
@@ -760,6 +802,12 @@ class FLORENCE2_PT_mask_panel(Panel):
             box.label(text="Color Palette (up to 5):")
             _draw_palette(box, ld.f2_palette, "layer", layer_name=active.name, limit=5)
 
+            if mp.f2_baseline:
+                if ld.f2_uid:
+                    box.prop(ld, "f2_remove", text="Remove from Image", toggle=True, icon="TRASH")
+                else:
+                    box.label(text="New box: will be added to the image", icon="ADD")
+
             # ── FLUX.3 layout edit ────────────────────────────────────────────
             sub = box.box().column(align=True)
             sub.label(text="FLUX.3 Layout", icon="OUTLINER_OB_IMAGE")
@@ -791,6 +839,74 @@ def _draw_export_buttons(layout):
                  icon="SEQUENCE").format = "IDEOGRAM"
     col.operator("florence2.export_strip", text="Export FLUX.3 Layout to Strip",
                  icon="SEQUENCE").format = "FLUX3"
+
+
+def _draw_change_tracking(layout, context, mask):
+    box = layout.box()
+    if not mask.florence2_props.f2_baseline:
+        box.operator("florence2.track_changes", icon="REC")
+        return
+    row = box.row(align=True)
+    row.label(text="Tracking changes (Ideogram 4.6 edit)", icon="REC")
+    row.operator("florence2.stop_tracking", text="", icon="X")
+    try:
+        from ..utils.ideogram46_caption import change_list
+        img = getattr(context.space_data, "image", None)
+        W, H = (img.size[0], img.size[1]) if img else (1920, 1080)
+        changes = change_list(_mask_to_json_dict(mask, W, H))
+    except Exception as exc:
+        box.label(text=f"Could not list changes: {exc}", icon="ERROR")
+        return
+    if not changes:
+        box.label(text="No changes yet. Move, edit, delete or add boxes.")
+        return
+    col = box.column(align=True)
+    for line in changes[:8]:
+        col.label(text=line, icon="DOT")
+    if len(changes) > 8:
+        col.label(text=f"… and {len(changes) - 8} more")
+
+
+class FLORENCE2_OT_track_changes(Operator):
+    bl_idname      = "florence2.track_changes"
+    bl_label       = "Track Changes from Here"
+    bl_description = (
+        "Take the boxes as they are as a description of the image. Whatever you change afterwards "
+        "is sent to Ideogram 4.6 as edit instructions (move, change, remove, add)"
+    )
+    bl_options     = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        space = getattr(context, "space_data", None)
+        return getattr(space, "mask", None) is not None
+
+    def execute(self, context):
+        space = context.space_data
+        img = getattr(space, "image", None)
+        W, H = (img.size[0], img.size[1]) if img else (1920, 1080)
+        _start_tracking(space.mask, W, H)
+        return {"FINISHED"}
+
+
+class FLORENCE2_OT_stop_tracking(Operator):
+    bl_idname      = "florence2.stop_tracking"
+    bl_label       = "Stop Tracking Changes"
+    bl_description = "Forget the baseline: the boxes are a plain layout again"
+    bl_options     = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        space = getattr(context, "space_data", None)
+        return getattr(space, "mask", None) is not None
+
+    def execute(self, context):
+        mask = context.space_data.mask
+        mask.florence2_props.f2_baseline = ""
+        for ld in mask.florence2_props.f2_layers:
+            ld.f2_uid = ""
+            ld.f2_remove = False
+        return {"FINISHED"}
 
 
 def _active_box_layer(context):
@@ -871,7 +987,8 @@ class FLORENCE2_OT_strip_to_box_editor(Operator):
         image_path = ""
         if strip.type == "IMAGE" and len(strip.elements):
             image_path = bpy.path.abspath(os.path.join(strip.directory, strip.elements[0].filename))
-        apply_florence_json_to_mask(text, image_path)
+        # An image strip with its own prompt: the layout describes that image.
+        apply_florence_json_to_mask(text, image_path, track=bool(image_path))
         return {"FINISHED"}
 
 
@@ -964,6 +1081,12 @@ def _mask_to_json_dict(mask, W: int = 1920, H: int = 1080) -> dict:
             elem = {"type": "obj", "bbox": bbox, "desc": ld.f2_desc}
             if cp:
                 elem["color_palette"] = cp
+        # Change tracking. The uid is written without a baseline too: that is how
+        # _start_tracking() gets uids into the baseline it takes.
+        if ld.f2_uid:
+            elem["uid"] = ld.f2_uid
+            if ld.f2_remove:
+                elem["remove"] = True
         # FLUX.3 layout keys (Ideogram ignores them; JSON save/load keeps them)
         if ld.f2_id:
             elem["id"] = ld.f2_id
@@ -1002,11 +1125,17 @@ def _mask_to_json_dict(mask, W: int = 1920, H: int = 1080) -> dict:
         comp["background_id"] = mp.f2_background_id
     if mp.f2_edit_layout:
         comp["edit"] = True
-    return {
+    result = {
         "high_level_description": mp.f2_high_level_description,
         "style_description": style,
         "compositional_deconstruction": comp,
     }
+    if mp.f2_baseline:
+        try:
+            result["original"] = json.loads(mp.f2_baseline)
+        except Exception:
+            pass
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1692,6 +1821,8 @@ classes = [
     FLORENCE2_OT_palette_add,
     FLORENCE2_OT_palette_remove,
     FLORENCE2_OT_new_box_editor,
+    FLORENCE2_OT_track_changes,
+    FLORENCE2_OT_stop_tracking,
     FLORENCE2_OT_load_box_json,
     FLORENCE2_OT_save_box_json,
     FLORENCE2_OT_export_strip,

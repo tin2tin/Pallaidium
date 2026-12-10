@@ -217,10 +217,17 @@ excluded from the built add-on.
 
 ## Change Log
 
+2026-12-10: Add: **Recast** for Ideogram 4.6 dev — keep the composition, poses and eye lines of a film still or contact sheet, and replace its actors and location with your own references.
+- **Source:** the input strip (one still, or a sheet of several). Stills are found automatically and each one is edited on its own, then reassembled. A Box Editor layout as the prompt sets the stills by hand: one box each.
+- **Cast:** turn on **Recast**, pick your images under **Ref.** and give each a **Role**: `man`, `woman: curly red hair, freckles`, `location: white columns, a glass dome, purple ferns`. Describe the location, or the old background tends to stay.
+- **Prompt:** one note per still, numbered left to right, top to bottom, with `;` between people: `1: the woman looks left at the man; the man is seen from behind  2: the man looks off-camera to the right  3: keep`. Say where people look and who is seen from behind.
+- Eye lines are not always followed; reword that still's note or change the seed. About 40 s per still with SDNQ 8-bit on an RTX 4090.
+
 2026-12-09: Add: **Ideogram 4.6 dev** — precise image editing and text-to-image in 12 steps. **Run Install Dependencies and restart Blender**: it updates transformers (5.18.0), tokenizers (0.23.3), sdnq (0.3.0) and diffusers.
 - **Model:** [Ideogram 4.6 dev](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev), loaded by default from [OzzyGT's SDNQ 8-bit build](https://huggingface.co/OzzyGT/ideogram_4_6_dev_sdnq_dynamic_8bit) (~19 GB). **Weights** also offers [SDNQ 4-bit](https://huggingface.co/OzzyGT/ideogram_4_6_dev_sdnq_dynamic_4bit) (~12 GB) and the official bf16 (gated, 38 GB).
 - **Editing:** the input strip is image 1, the **Ref.** pickers are image 2, 3, …; describe one change ("change the sign to FRESH SUNDAY, keep everything else"). **Output Size of Image 1** keeps the source size, and **Snapback** restores the pixels the edit did not touch.
-- **Bounding boxes via the Box Editor:** for text-to-image, boxes place objects and lettering. For edits, boxes become position instructions, and source boxes become keep / move / remove.
+- **Bounding boxes via the Box Editor:** for text-to-image, boxes place objects and lettering exactly. The model's edit format has no coordinates, so in edits positions are sent as words ("bottom-left", "center").
+- **Edit by changing boxes:** extract boxes from an image (Florence-2, or **Active Strip to Box Editor** on a generated image), then move, retype, rewrite, delete or add boxes. Only your changes are sent, and the panel lists them as you work. Export with **Export Ideogram JSON to Strip** and use it as the prompt, with the image as reference. **Track Changes from Here** turns this on for any layout.
 - **License:** non-commercial, plus commercial use for companies under US$1M annual revenue. Read it on the model page.
 - Tested with SDNQ 8-bit at 1920×1088: ~40–80 s per image on an RTX 4090 after the first download. Ideogram's magic prompt is not included yet.
 
