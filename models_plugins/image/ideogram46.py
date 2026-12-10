@@ -240,6 +240,8 @@ class Ideogram46Plugin(ModelPlugin):
             hint.label(text="Prompt, one number per still, left to right:")
             hint.label(text="1: the woman looks left; the man is seen from behind")
             hint.label(text="2: keep")
+            hint.label(text="Batch: one META per shot: video + text note")
+            hint.label(text="+ image for that shot's own background")
         if vse_scene.sequence_editor is None:
             return True
         for i in range(1, scene.klein_visible_strips + 1):
@@ -404,7 +406,7 @@ class Ideogram46Plugin(ModelPlugin):
     def _recast_inputs(inputs: ModelInputs, scene):
         """(source, people, location): people = [(name, look, image)], location = (look, image)."""
         from PIL import Image as _PILImage
-        from ...utils.ideogram46_recast import parse_role, is_location
+        from ...utils.ideogram46_recast import parse_role, is_location, take_background
 
         source = inputs.image.convert("RGB") if inputs.image is not None else None
         people, location = [], None
@@ -433,6 +435,19 @@ class Ideogram46Plugin(ModelPlugin):
                 people.append((name, look, img))
         if source is None:
             raise RuntimeError("Ideogram 4.6 Recast needs a source: an input strip, or a Ref. with an empty Role.")
+        # A shot's own background (an image inside its META) replaces the location
+        # Ref. Its description is the "background: ..." part of the shot's text,
+        # else the location Ref.'s (right only if both show the same things).
+        own = getattr(scene, "ideo46_location_path", "")
+        _prompt, look = take_background(inputs.prompt)
+        if look and not own and location:
+            location = (look, location[1])
+        if own:
+            try:
+                location = (look or (location[0] if location else ""), _PILImage.open(own).convert("RGB"))
+            except Exception as exc:
+                raise RuntimeError(f"Ideogram 4.6 Recast: the shot's background could not be opened ({exc})") from exc
+            print(f"Ideogram 4.6 Recast: this shot has its own background: {own}")
         if not people and location is None:
             raise RuntimeError("Ideogram 4.6 Recast: give at least one Ref. a Role (e.g. man, woman or location).")
         return source, people, location
@@ -447,11 +462,12 @@ class Ideogram46Plugin(ModelPlugin):
             print("Ideogram 4.6 Recast: the location has no description, so the model may keep the old "
                   "background. Write it in the Role, e.g. 'location: white columns, glass dome, ferns'")
 
-        layout = rc.boxes_from_layout(inputs.prompt, source.width, source.height)
+        text = rc.take_background(inputs.prompt)[0]   # used by _recast_inputs
+        layout = rc.boxes_from_layout(text, source.width, source.height)
         if layout:
             stills = layout
         else:
-            common, notes = rc.parse_notes(inputs.prompt)
+            common, notes = rc.parse_notes(text)
             boxes = rc.find_stills(source)
             stills = [(box, ". ".join(t for t in (common, notes.get(i, "")) if t) if not rc.is_keep(notes.get(i, ""))
                        else notes[i]) for i, box in enumerate(boxes, 1)]

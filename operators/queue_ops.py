@@ -127,8 +127,53 @@ _IDEO46_DEFAULTS = (
     ("ideo46_snapback",  True),
     ("ideo46_recast",    False),
     *((f"ideo46_role_{_n}", "") for _n in range(1, 10)),
+    ("ideo46_location_path", ""),   # Recast: this shot's own background (META image child)
 )
 _IDEO46_CARDS = ("ideogram-ai/Ideogram-4.6-dev",)
+
+
+def _recast_meta_inputs(context, meta):
+    """(source frame PNG, background image path or "") for a Recast shot META.
+
+    The source is the META's movie, or without one its lowest image strip. The
+    next image strip up is the background. The frame is rendered with every
+    other child muted, so text and background strips are not burned into it.
+    """
+    from ..utils.helpers import render_strip_to_path
+
+    children = sorted(meta.strips, key=lambda c: c.channel)
+    videos = [c for c in children if c.type in ("MOVIE", "SCENE")]
+    images = [c for c in children if c.type == "IMAGE"]
+    source = videos[0] if videos else (images.pop(0) if images else None)
+    if source is None:
+        return "", ""
+
+    background = ""
+    if images:
+        try:
+            background = os.path.join(bpy.path.abspath(images[0].directory), images[0].elements[0].filename)
+        except (IndexError, AttributeError):
+            pass
+        if not os.path.isfile(background):
+            background = ""
+
+    size = None
+    try:
+        element = source.elements[0]
+        if element.orig_width and element.orig_height:
+            size = (element.orig_width, element.orig_height)
+    except (IndexError, AttributeError):
+        pass
+
+    muted = {c: c.mute for c in meta.strips}
+    try:
+        for c in meta.strips:
+            c.mute = c != source
+        frame = render_strip_to_path(context, meta, image_output=True, target_res=size)
+    finally:
+        for c, was in muted.items():
+            c.mute = was
+    return frame or "", background
 
 # MiniMax H3 Image settings carried through the queue: (name, default).
 # The reference images ride the shared klein_strip_N pickers.
@@ -426,6 +471,7 @@ class RenderQueueJob(PropertyGroup):
     ideo46_match_ref:        BoolProperty(default=True)
     ideo46_snapback:         BoolProperty(default=True)
     ideo46_recast:           BoolProperty(default=False)
+    ideo46_location_path:    StringProperty()
     ideo46_role_1:           StringProperty()
     ideo46_role_2:           StringProperty()
     ideo46_role_3:           StringProperty()
@@ -2603,6 +2649,19 @@ class SEQUENCER_OT_add_to_queue(Operator):
                     ).strip()
                     if strip_text:
                         job.prompt = (strip_text + ", " + job.prompt) if job.prompt else strip_text
+
+                # Ideogram 4.6 Recast: a META is one shot. Its movie (else lowest
+                # image) is the source, another image is that shot's background;
+                # TEXT children are its note (prepended below).
+                if (strip is not None and strip.type == "META" and model_card in _IDEO46_CARDS
+                        and getattr(scene, "ideo46_recast", False)):
+                    _src, _bg = _recast_meta_inputs(context, strip)
+                    if _src:
+                        job.image_path = _src
+                        job.movie_path = job.last_image_path = job.middle_images_json = ""
+                        job.ideo46_location_path = _bg
+                    else:
+                        self.report({"WARNING"}, f"Recast: no video or image to read in '{strip.name}'")
 
                 # For META strips: prepend TEXT children to the prompt
                 if strip is not None and strip.type == "META":

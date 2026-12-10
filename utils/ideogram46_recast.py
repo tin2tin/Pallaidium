@@ -14,6 +14,10 @@ Per-still notes are written in the prompt, numbered in reading order:
     1: the woman looks left at the man  2: the man looks off-camera right  3: keep
 Text before the first number applies to every still.
 
+A shot can also be a META strip: its video, a TEXT child with the note and an
+IMAGE child with that shot's own background (a reverse angle, say). Describe
+that background in the text as "background: ...;".
+
 No bpy imports: this module is plain PIL / numpy.
 """
 
@@ -180,6 +184,15 @@ def parse_notes(prompt):
     for number, note in zip(parts[1::2], parts[2::2]):
         notes[int(number)] = note.strip(" \t\r\n;,|")
     return common, notes
+
+
+def take_background(prompt):
+    """('note without it', description) of a 'background: ...' part (up to ; or a new line)."""
+    found = re.search(r"\bbackground\s*:\s*([^;\n]*)", prompt or "", flags=re.I)
+    if not found:
+        return prompt, ""
+    rest = prompt[:found.start()] + prompt[found.end():]
+    return rest.strip(" \t\r\n;,"), found.group(1).strip(" .,")
 
 
 def is_keep(note):

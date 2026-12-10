@@ -1517,6 +1517,10 @@ def register():
             "replace its people and location with the references. Each still is edited on its own"
         ),
     )
+    bpy.types.Scene.ideo46_location_path = bpy.props.StringProperty(
+        name="Shot Background",
+        description="Recast: set per queued shot from the image inside its META strip",
+    )
     for _n in range(1, 10):
         setattr(bpy.types.Scene, f"ideo46_role_{_n}", bpy.props.StringProperty(
             name="Role",
@@ -1988,7 +1992,7 @@ def unregister():
         if hasattr(bpy.types.Scene, _prop):
             delattr(bpy.types.Scene, _prop)
     for _prop in ("ideo46_weights", "ideo46_match_ref", "ideo46_snapback", "ideo46_recast",
-                  *(f"ideo46_role_{_n}" for _n in range(1, 10))):
+                  "ideo46_location_path", *(f"ideo46_role_{_n}" for _n in range(1, 10))):
         if hasattr(bpy.types.Scene, _prop):
             delattr(bpy.types.Scene, _prop)
     for _prop in ("h3img_weights", "h3img_text_encoder", "h3img_min_area", "h3img_crop_refs", "h3img_prompt_expansion",
