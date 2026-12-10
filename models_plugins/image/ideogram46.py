@@ -410,13 +410,18 @@ class Ideogram46Plugin(ModelPlugin):
         people, location = [], None
         for n in range(1, 10):
             path = getattr(scene, f"klein_strip_{n}_path", "")
+            name, look = parse_role(getattr(scene, f"ideo46_role_{n}", ""))
             if not path:
+                if name:
+                    raise RuntimeError(
+                        f"Ideogram 4.6 Recast: Ref. {n} has the role '{name}' but no image. Pick the strip "
+                        f"again (its name may no longer exist in this scene), or clear the role."
+                    )
                 continue
             try:
                 img = _PILImage.open(path).convert("RGB")
             except Exception as exc:
                 raise RuntimeError(f"Ideogram 4.6 Recast: Ref. {n} could not be opened ({exc})") from exc
-            name, look = parse_role(getattr(scene, f"ideo46_role_{n}", ""))
             if not name:
                 if source is None:
                     source = img

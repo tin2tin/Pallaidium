@@ -2081,18 +2081,21 @@ class SEQUENCER_OT_add_to_queue(Operator):
                     else:
                         print(f"[Queue] SOUND trim failed, keeping raw: {sound_path!r}")
 
-                # Florence-2 (text) jobs: render the source strip to a single-frame
-                # PNG so the model and box editor both receive the correct trimmed
-                # first frame rather than the raw unclipped source file.
-                if otype == "text" and strip.type in ("IMAGE", "MOVIE") and (image_path or movie_path):
+                # Florence-2 (text) jobs, and image jobs fed by a MOVIE strip: render
+                # the source strip to a single-frame PNG so the model (and box editor)
+                # receive the strip's first visible frame. The raw movie path would
+                # give frame 1 of the source file, the same for every cut of it.
+                if ((otype == "text" and strip.type in ("IMAGE", "MOVIE") and (image_path or movie_path))
+                        or (otype == "image" and strip.type == "MOVIE" and movie_path)):
                     from ..utils.helpers import render_strip_to_path
-                    _f2_rendered = render_strip_to_path(context, strip, image_output=True)
-                    if _f2_rendered:
-                        image_path = _f2_rendered
+                    _frame_rendered = render_strip_to_path(context, strip, image_output=True)
+                    if _frame_rendered:
+                        image_path = _frame_rendered
                         movie_path = ""
-                        print(f"[Queue] Florence2 input rendered → {_f2_rendered!r}")
+                        print(f"[Queue] Input frame rendered → {_frame_rendered!r}")
                     else:
-                        print(f"[Queue] Florence2 input render failed, keeping raw")
+                        self.report({"WARNING"}, f"Could not render a frame of '{strip.name}'")
+                        print(f"[Queue] Input frame render failed, keeping raw")
 
                 # SCENE strips carry no source file, so _paths_from_strip returns
                 # empty paths and the job would silently fall through to a txt2*

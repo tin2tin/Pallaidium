@@ -6,8 +6,8 @@ and the results are pasted back in place. One still at a time matters: on a whol
 sheet the faces are tiny and the eyes drift to the camera of the portrait
 references.
 
-Stills are found automatically (black gaps, then evenly spaced seams between
-stills that touch). A Box Editor layout as the prompt overrides that: one box per
+Stills are found automatically (black gaps, thin one-colour divider lines, then
+evenly spaced seams between stills that touch). A Box Editor layout as the prompt overrides that: one box per
 still, the box description being its note.
 
 Per-still notes are written in the prompt, numbered in reading order:
@@ -73,6 +73,37 @@ def _split_seams(gray, min_len):
     return []
 
 
+def _split_dividers(gray, min_len):
+    """(start, end) of the parts along axis 0 between thin divider lines.
+
+    A divider is a few lines of one shade (not black: black gaps are handled
+    separately) across the whole sheet that stands out against both neighbours.
+    """
+    import numpy as np
+
+    length = gray.shape[0]
+    runs = []
+    for top, bottom in _runs(gray.std(1) < 7):
+        if runs and top - runs[-1][1] <= 2:
+            runs[-1][1] = bottom
+        else:
+            runs.append([top, bottom])
+    parts, start = [], 0
+    for top, bottom in runs:
+        if bottom - top > max(12, length // 50) or top - start < min_len or length - bottom < min_len:
+            continue
+        shade = float(gray[top:bottom].mean())
+        sides = (gray[max(0, top - 4)], gray[min(length - 1, bottom + 3)])
+        if shade <= _BLACK or any(np.abs(side - shade).mean() < 8 for side in sides):
+            continue
+        parts.append((start, top))
+        start = bottom
+    parts.append((start, length))
+    # Grid cells are about the same size; a door frame inside one picture is not.
+    sizes = [b - a for a, b in parts]
+    return parts if max(sizes) <= 1.25 * min(sizes) else [(0, length)]
+
+
 def find_stills(image):
     """Boxes (x0, y0, x1, y1) of the stills in *image*, in reading order.
 
@@ -85,6 +116,12 @@ def find_stills(image):
     lit = gray > _BLACK
     min_h, min_w = max(48, h // 12), max(48, w // 12)   # drops captions and watermarks
 
+    # A grid with drawn divider lines: the lines are the layout.
+    rows, cols = _split_dividers(gray, min_h), _split_dividers(gray.T, min_w)
+    if len(rows) > 1 or len(cols) > 1:
+        return [(x0, y0, x1, y1) for y0, y1 in rows for x0, x1 in cols
+                if lit[y0:y1, x0:x1].mean() >= 0.01]
+
     boxes = []
     for top, bottom in _runs(lit.mean(1) >= 0.01):
         if bottom - top < min_h:
@@ -94,8 +131,8 @@ def find_stills(image):
             for left, right in _runs(lit[y0:y1].mean(0) >= 0.01):
                 if right - left < min_w:
                     continue
-                cols = [left] + [left + c for c in _split_seams(gray[y0:y1, left:right], min_w)] + [right]
-                boxes.extend((x0, y0, x1, y1) for x0, x1 in zip(cols, cols[1:]))
+                cuts = [left] + [left + c for c in _split_seams(gray[y0:y1, left:right], min_w)] + [right]
+                boxes.extend((x0, y0, x1, y1) for x0, x1 in zip(cuts, cuts[1:]))
     return boxes or [(0, 0, w, h)]
 
 
