@@ -1506,7 +1506,9 @@ def _run_job(snapshot: dict, result_queue, cancel_event, progress_store) -> None
             "traceback": traceback.format_exc(),
         })
     finally:
-        pipe_obj = None
+        # Every local that still points at the pipeline has to go before the
+        # release below, or its gc pass cannot collect it.
+        pipe_obj = loaded = _load_result = None
         gc.collect()
         # Drain any GPU work still in flight before freeing memory below —
         # without this, empty_cache() can unmap a block a lagging async
@@ -3030,6 +3032,7 @@ def _run_job_main_thread(scene, job) -> None:
         print("================================================")
         _progress_store.pop(job_id, None)
     finally:
+        pipe_obj = loaded = None
         if should_unload and model_cache is not None:
             release_model_cache(model_cache)
             clear_cuda_cache()

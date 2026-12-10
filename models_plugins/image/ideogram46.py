@@ -30,7 +30,7 @@ Not wired yet: Ideogram's magic prompt (Qwen3-VL + LoRA on the text encoder).
 """
 
 from ...models.base import ModelPlugin, InputSpec, UISection, ParamSpec, ModelInputs
-from ...utils.helpers import gfx_device, low_vram
+from ...utils.helpers import gfx_device, keep_cpu_weights_on_offload, low_vram
 from .flux3_klein import _access_error, _access_status, _in_cache, _total_vram_gib
 
 
@@ -194,6 +194,9 @@ class Ideogram46Plugin(ModelPlugin):
         elif gfx_device == "cuda":
             # Whole-component moves only: group offload can strand SDNQ scale and
             # zero-point buffers on the CPU (see the Qwen-Image 2.1 plugin).
+            # Without this every move back to the CPU keeps ~20 GB of RAM for good.
+            for part in (pipe.text_encoder, pipe.transformer, pipe.vae):
+                keep_cpu_weights_on_offload(part)
             pipe.enable_model_cpu_offload()
             placement = f"component CPU offload ({_total_vram_gib():.0f} GB VRAM)"
         else:
@@ -463,6 +466,11 @@ class Ideogram46Plugin(ModelPlugin):
                   "background. Write it in the Role, e.g. 'location: white columns, glass dome, ferns'")
 
         text = rc.take_background(inputs.prompt)[0]   # used by _recast_inputs
+        # How the new location is lit: "light: ..." in the shot's text, else in the Role.
+        text, light = rc.take_light(text)
+        if location:
+            look, role_light = rc.take_light(location[0])
+            location, light = (look, location[1]), light or role_light
         layout = rc.boxes_from_layout(text, source.width, source.height)
         if layout:
             stills = layout
@@ -497,7 +505,7 @@ class Ideogram46Plugin(ModelPlugin):
             box, note = stills[i]
             cast = rc.present_roles(people, note)
             # build_caption only orders the third field, so it can carry images.
-            prompt, images = rc.build_caption(cast, location, note)
+            prompt, images = rc.build_caption(cast, location, note, light)
             still = source.crop(box).resize(sizes[i], _PILImage.Resampling.LANCZOS)
             self.set_phase(inputs, f"Still {done + 1}/{len(todo)}")
             print(f"Ideogram 4.6 Recast: still {i + 1} at {sizes[i][0]}x{sizes[i][1]}: {prompt}")

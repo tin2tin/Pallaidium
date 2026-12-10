@@ -186,13 +186,23 @@ def parse_notes(prompt):
     return common, notes
 
 
-def take_background(prompt):
-    """('note without it', description) of a 'background: ...' part (up to ; or a new line)."""
-    found = re.search(r"\bbackground\s*:\s*([^;\n]*)", prompt or "", flags=re.I)
+def _take(prompt, key):
+    """('text without it', value) of a 'key: ...' part (up to ; or a new line)."""
+    found = re.search(rf"\b{key}\s*:\s*([^;\n]*)", prompt or "", flags=re.I)
     if not found:
         return prompt, ""
     rest = prompt[:found.start()] + prompt[found.end():]
     return rest.strip(" \t\r\n;,"), found.group(1).strip(" .,")
+
+
+def take_background(prompt):
+    """('note without it', description) of a 'background: ...' part."""
+    return _take(prompt, "background")
+
+
+def take_light(prompt):
+    """('note without it', description) of a 'light: ...' part."""
+    return _take(prompt, "light")
 
 
 def is_keep(note):
@@ -248,10 +258,11 @@ def split_note(note, names):
     return own, other
 
 
-def build_caption(people, location, note):
+def build_caption(people, location, note, light=""):
     """Instruction caption for one still.
 
-    *people* is [(name, look, ref)], *location* is (look, ref) or None.
+    *people* is [(name, look, ref)], *location* is (look, ref) or None. With a
+    location everyone is relit to match it; *light* describes that light.
     Returns (caption_json, refs); the still itself is image 1 and is not in the
     returned refs.
     """
@@ -272,8 +283,8 @@ def build_caption(people, location, note):
                     f"gone. The face stays hidden; the body, clothes, place, size and blur stay as in image 1.")
         else:
             desc = (f"Head swap: give the {name} in image 1 the face and hair of the {name} from image "
-                    f"{number}{hair}. Only the head changes. From the neck down the {name} is exactly as in "
-                    f"image 1, with the same shirt, collar, neckwear and jacket; nothing worn in image {number} "
+                    f"{number}{hair}. Only the head is swapped. From the neck down the {name} keeps the pose, "
+                    f"shirt, collar, neckwear and jacket of image 1; nothing worn in image {number} "
                     f"appears. Head angle, expression and gaze direction are those of image 1.")
         if said:
             desc += f" In this shot {said}."
@@ -293,8 +304,20 @@ def build_caption(people, location, note):
                                    f"{number}{look}. No wall, window, furniture or decoration from the background "
                                    f"of image 1 remains. Show it from this camera angle, out of focus wherever "
                                    f"image 1 is out of focus."})
+        source_light = f": {light}" if light else ""
+        changes.append({"type": "general_edits",
+                        "desc": f"Relight every person and foreground object so they are really standing in the "
+                                f"place from image {number}{source_light}. Faces, hair, hands and clothes are lit by "
+                                f"the light sources of image {number}, with their colour, direction and softness: "
+                                f"coloured fill light on the shadow side, rim light on hair and shoulders from the "
+                                f"lamps behind, shadows and exposure matching the background. None of the light of "
+                                f"image 1 remains on them."})
+        style_changes.append({"type": "style_transfer",
+                              "desc": f"From the lighting of image 1 to the lighting of image {number}{source_light}, "
+                                      f"on the people as much as on the background."})
         style_changes.append({"type": "color_palette",
-                              "desc": f"From the lighting of image 1 to the lighting and colours of image {number}."})
+                              "desc": f"From the colour grade of image 1 to the colours of image {number}, including "
+                                      f"skin and clothes."})
     else:
         same.append({"type": "background_reference", "desc": "The background of image 1."})
     if other:

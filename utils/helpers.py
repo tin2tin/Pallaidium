@@ -842,6 +842,41 @@ def ensure_group_offload_keep_cpu_weights():
     _cls._pallaidium_keep_cpu = True
 
 
+def keep_cpu_weights_on_offload(model):
+    """The same fix for enable_model_cpu_offload().
+
+    Offloading calls model.to("cpu"), which copies the weights back from the GPU
+    into new host memory that is still held after the model is released. Remember
+    the CPU data when the model goes to the GPU, and point the weights back at it
+    on the way home. Inference only: a weight changed on the GPU is dropped.
+    """
+    import torch
+
+    original_to = model.to
+    saved = {}   # (module, tensor name) -> CPU data
+
+    def _tensors():
+        for module in model.modules():
+            for group in (module._parameters, module._buffers):
+                for name, tensor in group.items():
+                    if tensor is not None:
+                        yield (module, name), tensor
+
+    def to(*args, **kwargs):
+        device, dtype = torch._C._nn._parse_to(*args, **kwargs)[:2]
+        if device is not None and dtype is None:
+            for key, tensor in _tensors():
+                if device.type != "cpu":
+                    if tensor.device.type == "cpu":
+                        saved[key] = tensor.data
+                elif tensor.device.type != "cpu" and key in saved:
+                    tensor.data = saved[key]
+        # Moves whatever is not on the target device yet.
+        return original_to(*args, **kwargs)
+
+    model.to = to
+
+
 def clear_cuda_cache():
     import gc
     gc.collect()
