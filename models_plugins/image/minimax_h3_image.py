@@ -19,7 +19,7 @@ Until 2026-11-24 the plugin quantized WaveCut/MiniMax-H3-Image-Pruned itself (40
 vendored model class tied to one WaveCut revision); later WaveCut commits broke that class.
 
 Sampling is fixed by the checkpoint: six steps, one output head per step, no CFG, no negative
-prompt, no LoRA support in diffusers. Output size is any height x width; below "Min Generation
+prompt. LoRAs from the panel load through _load_user_loras (H3 key layouts converted). Output size is any height x width; below "Min Generation
 Area" the model generates on a larger canvas of the same aspect ratio and resizes back.
 
 Prompt expansion runs MiniMax's official PE task prompts (MiniMaxAI/MiniMax-H3-Image-PE) on
@@ -200,6 +200,53 @@ def _crop_to_subject(img, thresh=28, pad=0.06, max_frac=0.85):
     return img.crop(box)
 
 
+def _load_user_loras(transformer, enabled_items, scene, label: str) -> None:
+    """Load the panel's enabled LoRAs into an H3-family transformer and set their weights.
+
+    MiniMax H3 Image's transformer class has no PEFT support in diffusers; its attention and FFN modules
+    carry the same names as MiniMax-H3's (transformer_blocks.N.attn.to_q/k/v/to_out.0, ff.net.0.proj,
+    ff.net.2), so it gets diffusers' PeftAdapterMixin through a subclass made here, and LoRAs in the
+    original checkpoint layout (ai-toolkit, musubi-tuner, kohya, DiffSynth, ComfyUI) go through
+    diffusers' MiniMax-H3 key conversion. Keys for modules this transformer doesn't have (e.g. the
+    video model's patch/audio projections) are dropped with a note. Loaded before device placement, so
+    resident and streamed transformers both carry the adapters."""
+    import bpy
+    from diffusers.loaders.lora_conversion_utils import _convert_non_diffusers_minimax_h3_lora_to_diffusers
+    from diffusers.loaders.peft import PeftAdapterMixin
+    from safetensors.torch import load_file
+    from ...utils.helpers import clean_filename
+
+    if not isinstance(transformer, PeftAdapterMixin):
+        cls = transformer.__class__
+        transformer.__class__ = type(cls.__name__, (cls, PeftAdapterMixin), {"__module__": cls.__module__})
+    modules = {name for name, _ in transformer.named_modules()}
+    folder = bpy.path.abspath(getattr(scene, "lora_folder", "") or "")
+    names, weights = [], []
+    for item in enabled_items:
+        path = os.path.join(folder, item.name + ".safetensors")
+        try:
+            sd = load_file(path)
+            if not any("transformer_blocks." in k for k in sd):   # original H3 layout, not diffusers'
+                sd = _convert_non_diffusers_minimax_h3_lora_to_diffusers(sd)
+            sd = {k.removeprefix("transformer."): v for k, v in sd.items()}
+            keep = {k: v for k, v in sd.items() if k.split(".lora_", 1)[0] in modules}
+            if not keep:
+                raise ValueError("none of its keys name a module of this model (a LoRA for another model?)")
+            dropped = sorted({k.split(".lora_", 1)[0] for k in sd} - {k.split(".lora_", 1)[0] for k in keep})
+            name = clean_filename(item.name).replace(".", "") or f"lora{len(names)}"
+            transformer.load_lora_adapter(keep, adapter_name=name, prefix=None)
+        except Exception as exc:
+            print(f"{label}: LoRA '{item.name}' could not be loaded, skipping it: {exc}")
+            continue
+        names.append(name)
+        weights.append(float(item.weight_value))
+        note = f"; {len(dropped)} module(s) this model lacks skipped, e.g. {dropped[0]}" if dropped else ""
+        print(f"{label}: LoRA '{item.name}' loaded (weight {item.weight_value:.2f}, "
+              f"{len({k.split('.lora_', 1)[0] for k in keep})} modules{note})")
+    if names:
+        transformer.set_adapters(names, weights=weights)
+
+
 def _job_megapixels(width: int, height: int, min_area: int, refs) -> float:
     """Pixels (MP) the transformer denoises in one sequence: the canvas (at least min_area, as the pipeline
     upscales it) plus every reference, whose short edge the pipeline clamps to [1024, 2048]."""
@@ -320,7 +367,8 @@ class MiniMaxH3ImagePlugin(ModelPlugin):
     )
     INPUTS       = InputSpec.PROMPT | InputSpec.IMAGE
     # FRAMES = how long the image strip lasts on the timeline (the queue sets the strip duration).
-    UI_SECTIONS  = [UISection.PROMPT, UISection.IMAGE_STRIP, UISection.RESOLUTION, UISection.FRAMES, UISection.SEED]
+    UI_SECTIONS  = [UISection.PROMPT, UISection.IMAGE_STRIP, UISection.RESOLUTION, UISection.FRAMES, UISection.SEED,
+                    UISection.LORA]
     # Steps and guidance are fixed by the checkpoint (6 distilled steps, no CFG); listed for the record.
     PARAMS       = ParamSpec(width=2048, height=2048, steps=6, guidance=1.0)
     REQUIRED_PACKAGES = ["torch", "diffusers", "transformers", "sdnq"]
@@ -341,8 +389,6 @@ class MiniMaxH3ImagePlugin(ModelPlugin):
                 "Dependencies in the add-on Preferences, then restart Blender."
             ) from exc
         import sdnq  # noqa: F401 — registers the SDNQ quantizer with diffusers/transformers
-        if kw.get("enabled_items"):
-            print("MiniMax H3 Image: LoRAs are not supported by this model in diffusers — ignoring the LoRA list.")
 
         lite = _lite_encoder(scene)
         self._check_offline(prefs, lite)
@@ -369,6 +415,10 @@ class MiniMaxH3ImagePlugin(ModelPlugin):
             pipe.transformer = apply_sdnq_options_to_model(pipe.transformer, use_quantized_matmul=True)
             if not lite:
                 pipe.text_encoder = apply_sdnq_options_to_model(pipe.text_encoder, use_quantized_matmul=True)
+
+        if kw.get("enabled_items"):
+            _load_user_loras(pipe.transformer, kw["enabled_items"], scene, "MiniMax H3 Image")
+            timer.mark("LoRA")
 
         pipe._h3img_lite_te = bool(lite)
         pipe._h3_te_choice = lite

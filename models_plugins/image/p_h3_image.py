@@ -18,7 +18,8 @@ import os
 
 from ...models.base import ModelPlugin, InputSpec, UISection, ParamSpec, ModelInputs
 from ...utils.helpers import gfx_device, low_vram
-from .minimax_h3_image import _Timer, _check_materialized, _crop_to_subject, _in_cache, _release_pipeline
+from .minimax_h3_image import (_Timer, _check_materialized, _crop_to_subject, _in_cache, _load_user_loras,
+                               _release_pipeline)
 
 
 _REPO = "OzzyGT/P_H3_Image_sdnq_dynamic_4bit"
@@ -45,7 +46,8 @@ class PH3ImagePlugin(ModelPlugin):
         "OzzyGT's SDNQ 4-bit build"
     )
     INPUTS       = InputSpec.PROMPT | InputSpec.IMAGE
-    UI_SECTIONS  = [UISection.PROMPT, UISection.IMAGE_STRIP, UISection.RESOLUTION, UISection.FRAMES, UISection.SEED]
+    UI_SECTIONS  = [UISection.PROMPT, UISection.IMAGE_STRIP, UISection.RESOLUTION, UISection.FRAMES, UISection.SEED,
+                    UISection.LORA]
     # Steps and guidance are fixed by the checkpoint (8 steps on its own sigma grid, no CFG).
     PARAMS       = ParamSpec(width=2720, height=1536, steps=8, guidance=1.0)
     REQUIRED_PACKAGES = ["torch", "diffusers", "transformers", "sdnq"]
@@ -65,8 +67,6 @@ class PH3ImagePlugin(ModelPlugin):
                 "add-on Preferences, then restart Blender."
             ) from exc
         import sdnq  # noqa: F401 — registers the SDNQ quantizer with diffusers/transformers
-        if kw.get("enabled_items"):
-            print("P-H3 Image: LoRAs are not supported by this model in diffusers — ignoring the LoRA list.")
 
         self._check_offline(prefs)
         print(f"P-H3 Image: loading ({_REPO})…")
@@ -87,6 +87,11 @@ class PH3ImagePlugin(ModelPlugin):
             from sdnq.loader import apply_sdnq_options_to_model
             pipe.transformer = apply_sdnq_options_to_model(pipe.transformer, use_quantized_matmul=True)
             pipe.text_encoder = apply_sdnq_options_to_model(pipe.text_encoder, use_quantized_matmul=True)
+
+        if kw.get("enabled_items"):
+            # The transformer is MiniMax-H3's own class (PEFT-capable); H3 LoRA layouts are converted.
+            _load_user_loras(pipe.transformer, kw["enabled_items"], scene, _LABEL)
+            timer.mark("LoRA")
 
         self._place(pipe)
         timer.mark("placement")
@@ -270,7 +275,12 @@ class PH3ImagePlugin(ModelPlugin):
     def generate(self, pipe_obj, inputs: ModelInputs, scene, prefs):
         import time
         import torch
-        import diffusers.modular_pipelines.p_h3_image.encoders as _enc
+        try:  # diffusers renamed P-H3 to P-Image-OSS
+            import diffusers.modular_pipelines.p_image_oss.encoders as _enc
+            _enc_fn = "get_p_image_oss_prompt_embeds"
+        except ImportError:
+            import diffusers.modular_pipelines.p_h3_image.encoders as _enc
+            _enc_fn = "get_p_h3_image_prompt_embeds"
         from ..video.minimax_h3 import _queue_progress
 
         pipe = pipe_obj["pipe"]
@@ -294,7 +304,7 @@ class PH3ImagePlugin(ModelPlugin):
 
         timer = _Timer("job", _LABEL)
         parts = {}
-        undo = [_Timer.wrap(_enc, "get_p_h3_image_prompt_embeds", parts, "text encode"),
+        undo = [_Timer.wrap(_enc, _enc_fn, parts, "text encode"),
                 _Timer.wrap(pipe.vae, "encode", parts, "vae encode"),
                 _Timer.wrap(pipe.vae, "decode", parts, "vae decode")]
         if torch.cuda.is_available():
