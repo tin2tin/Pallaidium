@@ -2641,9 +2641,13 @@ class SEQUENCER_OT_add_to_queue(Operator):
                 # carrier, e.g. a Screenwriter script-to-screen TEXT strip): Redo
                 # already loaded that authoritative prompt into job.prompt, so
                 # prepending the visible text would duplicate it (dialogue spoken
-                # twice / shot annotation repeated).
+                # twice / shot annotation repeated). A text model's output strip
+                # (ai_meta_output_type "text", e.g. a prompt rewriter) also carries
+                # ai_meta_prompt, but that is its *input*: its text is the prompt.
                 if (strip is not None and strip.type == "TEXT"
-                        and not strip.get("ai_meta_prompt")):
+                        and (not strip.get("ai_meta_prompt")
+                             or strip.get("ai_meta_output_type") == "text"
+                             or not job.prompt)):
                     strip_text = getattr(strip, "text", "").strip()
                     strip_text = "\n".join(
                         ln for ln in strip_text.splitlines()
