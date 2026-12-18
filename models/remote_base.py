@@ -32,6 +32,61 @@ _ENDPOINTS = {
 }
 
 
+_TIER_PX = {"480p": 480, "720p": 720, "1080p": 1080}
+_ASPECTS = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0,
+            "4:3": 4 / 3, "3:4": 3 / 4, "21:9": 21 / 9}
+
+
+def nearest_tier(width, height, tiers) -> str:
+    """Resolution tier whose short side is closest to min(width, height).
+
+    Uses the short side (portrait 720x1280 is 720p) and the nearest tier, so
+    the queue's multiple-of-32 rounding (720 -> 704) still reads as 720p.
+    """
+    tiers = [t for t in (tiers or []) if t in _TIER_PX] or ["720p"]
+    if not (width and height):
+        return "720p" if "720p" in tiers else tiers[-1]
+    short = min(int(width), int(height))
+    return min(tiers, key=lambda t: abs(_TIER_PX[t] - short))
+
+
+def remote_dims(aspect: str, tier: str):
+    """(width, height) for an aspect label at a tier's short side, even sizes."""
+    r = _ASPECTS.get(aspect, 16 / 9)
+    short = _TIER_PX.get(tier, 720)
+    if r >= 1:
+        return int(round(short * r / 2) * 2), short
+    return short, int(round(short / r / 2) * 2)
+
+
+def apply_remote_dims(context) -> bool:
+    """Write Resolution X/Y from the Aspect / Resolution dropdowns for the
+    selected remote video model. Values the model does not support snap to
+    its nearest supported one. Returns True when X/Y were set."""
+    scene = context.scene
+    try:
+        from . import get_plugin
+        from ..utils.helpers import ADDON_ID
+        card = context.preferences.addons[ADDON_ID].preferences.movie_model_card
+        plugin = get_plugin(card)
+    except Exception:  # noqa: BLE001
+        return False
+    aspects = getattr(plugin, "_aspect_ratios", None) or []
+    tiers = getattr(plugin, "_resolutions", None) or []
+    if not (aspects or tiers):
+        return False
+    aspect = scene.remote_aspect
+    if aspects and aspect not in aspects:
+        aspect = min(aspects, key=lambda a: abs(_ASPECTS.get(a, 1) - _ASPECTS.get(aspect, 1)))
+    tier = scene.remote_resolution
+    if tiers and tier not in tiers:
+        tier = nearest_tier(_TIER_PX.get(tier, 720), _TIER_PX.get(tier, 720), tiers)
+    w, h = remote_dims(aspect, tier)
+    if (scene.generate_movie_x, scene.generate_movie_y) != (w, h):
+        scene.generate_movie_x, scene.generate_movie_y = w, h
+    return True
+
+
 class RemoteModelPlugin(ModelPlugin):
     """Base for backend-driven plugins.
 
@@ -66,6 +121,65 @@ class RemoteModelPlugin(ModelPlugin):
 
     def remote_model_name(self) -> str:
         return self.REMOTE_MODEL_NAME or self.MODEL_ID
+
+    # ---- cost estimate (from the backend's optional `pricing` hint) -------
+
+    _pricing: dict = {}
+    _aspect_ratios: list = []    # e.g. ["16:9", "9:16", ...] → Aspect dropdown
+    _resolutions: list = []      # e.g. ["480p", "720p"]     → Resolution dropdown
+
+    def estimate_cost(self, frames=None, fps=None, width=None, height=None):
+        """Return (amount, label) for one job, or None if the model has no price.
+
+        pricing = {
+            "per_second":    float | {"480p": float, "720p": float},
+            "per_megapixel": float,   # width*height*frames/1e6, rounded up
+            "min_seconds": int, "max_seconds": int,
+            "per_run": float, "currency": "USD"}
+        Video length is frames / fps rounded to whole seconds and clamped like
+        the backend does. A per-resolution rate picks "720p" when height >= 720,
+        else "480p" (the tier the fal adapter sends). Per-megapixel output is
+        scaled so its short side is that tier's height.
+        """
+        import math
+        pr = self._pricing or {}
+        cur = pr.get("currency", "USD")
+        sym = "$" if cur == "USD" else f"{cur} "
+        amount, detail = float(pr.get("per_run", 0) or 0), ""
+        rate = pr.get("per_second") or 0
+        tiers = list(rate) if isinstance(rate, dict) else (self._resolutions or ["720p"])
+        tier = nearest_tier(width, height, tiers)
+
+        if isinstance(rate, dict):
+            rate = rate.get(tier) or 0
+        rate = float(rate)
+        if rate and frames and fps:
+            secs = round(float(frames) / float(fps))
+            lo, hi = pr.get("min_seconds"), pr.get("max_seconds")
+            if lo is not None:
+                secs = max(int(lo), secs)
+            if hi is not None:
+                secs = min(int(hi), secs)
+            amount += rate * secs
+            detail = f" ({secs} s × {sym}{rate:g}/s"
+            detail += f", {tier})" if isinstance(pr.get("per_second"), dict) else ")"
+
+        mp_rate = float(pr.get("per_megapixel", 0) or 0)
+        if mp_rate and frames and width and height:
+            short = _TIER_PX.get(tier, 720)
+            scale = short / float(min(width, height))
+            mp = math.ceil(width * scale * height * scale * frames / 1e6)
+            amount += mp_rate * mp
+            detail = f" ({mp} MP × {sym}{mp_rate:g}, {tier})"
+
+        if not amount:
+            return None
+        return amount, f"≈ {sym}{amount:.2f}{detail}"
+
+    def on_model_selected(self, scene, context):
+        """Picking a model with fixed aspects / tiers sets X/Y to a valid size."""
+        if self.MODEL_TYPE == "video" and (self._aspect_ratios or self._resolutions):
+            apply_remote_dims(context)
 
     # ---- payload + upload (generic; override build_payload to customise) ---
 
@@ -240,6 +354,10 @@ class RemoteModelPlugin(ModelPlugin):
 
         print(f"[Remote] {self.MODEL_ID} → {self.ENDPOINT} payload keys: "
               f"{sorted(payload.keys())}")
+        est = self.estimate_cost(payload.get("num_frames"), payload.get("fps"),
+                                 payload.get("width"), payload.get("height"))
+        if est:
+            print(f"[Remote] {self.MODEL_ID} estimated cost: {est[1]}")
 
         stem = clean_filename((inputs.prompt or self.MODEL_ID)[:20]) or "remote"
         dst_path = solve_path(stem + self.OUTPUT_EXT)
@@ -395,6 +513,18 @@ class RemoteModelPlugin(ModelPlugin):
 # Factory — build a synthetic plugin from a /v1/models discovery entry
 # ---------------------------------------------------------------------------
 
+def _drop_unsupported(inputs, sections: list, entry: dict):
+    """Hide controls a model declares it ignores (e.g. Muse Video 2 has no
+    seed and no negative prompt): `supports_negative_prompt` / `supports_seed`
+    default to True, so only an explicit False removes anything."""
+    if entry.get("supports_negative_prompt", True) is False:
+        inputs &= ~InputSpec.NEG_PROMPT
+        sections = [s for s in sections if s != UISection.NEG_PROMPT]
+    if entry.get("supports_seed", True) is False:
+        sections = [s for s in sections if s != UISection.SEED]
+    return inputs, sections
+
+
 def _derive_ui(mtype: str, modes: list, entry: dict):
     """Return (INPUTS, UI_SECTIONS) for a model from its type + modes + hints."""
     modes = modes or []
@@ -411,7 +541,7 @@ def _derive_ui(mtype: str, modes: list, entry: dict):
         if max_ref > 1:
             inputs |= InputSpec.MULTI_IMAGE
             sections.insert(3, UISection.MULTI_IMAGES)
-        return inputs, sections
+        return _drop_unsupported(inputs, sections, entry)
 
     if mtype == "video":
         inputs = InputSpec.PROMPT | InputSpec.NEG_PROMPT
@@ -432,7 +562,7 @@ def _derive_ui(mtype: str, modes: list, entry: dict):
             inputs |= InputSpec.AUDIO_REF        # reference audio (audio_urls)
         if entry.get("supports_audio_output"):
             sections.append(UISection.AUDIO_OUTPUT)
-        return inputs, sections
+        return _drop_unsupported(inputs, sections, entry)
 
     if mtype == "audio":
         inputs = InputSpec.PROMPT
@@ -500,6 +630,9 @@ def make_remote_plugin(entry: dict) -> "RemoteModelPlugin":
     inst._needs_ref_text = bool(entry.get("needs_ref_text", False))
     inst._control_types = list(entry.get("control_types", []))
     inst._supports_audio_output = bool(entry.get("supports_audio_output", False))
+    inst._pricing = dict(entry.get("pricing") or {})
+    inst._aspect_ratios = [a for a in (entry.get("aspect_ratios") or []) if a in _ASPECTS]
+    inst._resolutions = [r for r in (entry.get("resolutions") or []) if r in _TIER_PX]
 
     # Models with multiple reference images, or a video-side audio reference,
     # draw their input area in draw_custom_ui (flux-style pickers) rather than

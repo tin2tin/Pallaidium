@@ -2,7 +2,7 @@
 
 A small local service that implements the contract and forwards generation to
 fal.ai (so Pallaidium can drive real cloud models such as ByteDance **Seedance**
-video, FLUX image, and TTS/Whisper). Pallaidium itself stays provider-agnostic;
+and Meta **Muse Video 2** video, FLUX image, and TTS/Whisper). Pallaidium itself stays provider-agnostic;
 all fal-specific code and the API key live here.
 
 **Stdlib only** — no fastapi / uvicorn / httpx / fal-client. It talks to fal's
@@ -38,6 +38,13 @@ FAL_QUEUE = "https://queue.fal.run"
 FAL_KEY = os.environ.get("FAL_KEY", "")
 
 # Map contract model ids -> fal endpoint + media type + capability hints.
+# `pricing` (USD, fal list prices 2026-12) drives Pallaidium's "Estimated
+# cost" line; token prices are converted to per second at 24 fps
+# (720p = 1280x720, 480p = 854x480). `min_seconds` / `max_seconds` clamp
+# the duration sent to fal. `aspect_ratios` / `resolutions` give Pallaidium an
+# Aspect / Resolution dropdown (which writes X/Y) and are what is sent: the
+# nearest aspect to width x height and the tier nearest the SHORT side (the
+# queue rounds 720 to 704, and portrait 720x1280 is still 720p).
 # `fal` is the text-to-video (or text-to-image) endpoint; `fal_i2v` is used when
 # the request carries an init image. Endpoint ids verified on fal.ai — confirm
 # the current ones if fal renames them.
@@ -47,21 +54,39 @@ MODELS = {
         "type": "video",
         "modes": ["t2v", "i2v"],
         "fal": "fal-ai/bytedance/seedance/v1/pro/text-to-video",
+        "duration_str": True,          # schema enum is "4".."15" strings
         "fal_i2v": "fal-ai/bytedance/seedance/v1/pro/image-to-video",
+        "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "resolutions": ["480p", "720p", "1080p"],
+        "min_seconds": 2, "max_seconds": 12,
+        "pricing": {"per_second": {"480p": 0.024, "720p": 0.054, "1080p": 0.1215},
+                    "min_seconds": 2, "max_seconds": 12},   # $2.50 / 1M tokens
         "display_name": "Seedance 1.0 Pro (fal)",
     },
     "seedance-1-pro-fast": {
         "type": "video",
         "modes": ["t2v", "i2v"],
         "fal": "fal-ai/bytedance/seedance/v1/pro/fast/text-to-video",
+        "duration_str": True,          # schema enum is "4".."15" strings
         "fal_i2v": "fal-ai/bytedance/seedance/v1/pro/fast/image-to-video",
+        "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "resolutions": ["480p", "720p", "1080p"],
+        "min_seconds": 2, "max_seconds": 12,
+        "pricing": {"per_second": {"480p": 0.0096, "720p": 0.0216, "1080p": 0.0486},
+                    "min_seconds": 2, "max_seconds": 12},   # $1 / 1M tokens
         "display_name": "Seedance 1.0 Pro Fast (fal)",
     },
     "seedance-2": {
         "type": "video",
         "modes": ["t2v", "i2v"],
         "fal": "bytedance/seedance-2.0/text-to-video",
+        "duration_str": True,          # schema enum is "4".."15" strings
         "fal_i2v": "bytedance/seedance-2.0/image-to-video",
+        "min_seconds": 4, "max_seconds": 15,
+        "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "resolutions": ["480p", "720p", "1080p"],
+        "pricing": {"per_second": {"480p": 0.1345, "720p": 0.3034, "1080p": 0.682},
+                    "min_seconds": 4, "max_seconds": 15},
         "display_name": "Seedance 2.0 (fal)",
         "supports_audio_output": True,
     },
@@ -69,7 +94,13 @@ MODELS = {
         "type": "video",
         "modes": ["t2v", "i2v"],
         "fal": "bytedance/seedance-2.0/fast/text-to-video",
+        "duration_str": True,          # schema enum is "4".."15" strings
         "fal_i2v": "bytedance/seedance-2.0/fast/image-to-video",
+        "min_seconds": 4, "max_seconds": 15,
+        "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "resolutions": ["480p", "720p"],
+        "pricing": {"per_second": {"480p": 0.1076, "720p": 0.2419},
+                    "min_seconds": 4, "max_seconds": 15},
         "display_name": "Seedance 2.0 Fast (fal)",
         "supports_audio_output": True,
     },
@@ -77,7 +108,13 @@ MODELS = {
         "type": "video",
         "modes": ["t2v", "i2v"],
         "fal": "bytedance/seedance-2.0/mini/text-to-video",
+        "duration_str": True,          # schema enum is "4".."15" strings
         "fal_i2v": "bytedance/seedance-2.0/mini/image-to-video",
+        "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "resolutions": ["480p", "720p"],
+        "min_seconds": 4, "max_seconds": 15,
+        "pricing": {"per_second": {"480p": 0.0721, "720p": 0.1547},
+                    "min_seconds": 4, "max_seconds": 15},
         "display_name": "Seedance 2.0 Mini (fal)",
         "supports_audio_output": True,
     },
@@ -85,11 +122,43 @@ MODELS = {
         "type": "video",
         "modes": ["i2v", "control"],   # reference image(s) + optional source video
         "fal": "bytedance/seedance-2.0/mini/reference-to-video",
+        "duration_str": True,          # schema enum is "4".."15" strings
         "reference": True,
         "max_ref_images": 9,           # up to 9 reference images (image_urls)
         "needs_audio_ref": True,       # optional reference audio (audio_urls)
         "supports_audio_output": True,
+        # Output tokens only; a reference video adds its own input tokens.
+        "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "resolutions": ["480p", "720p"],
+        "min_seconds": 4, "max_seconds": 15,
+        "pricing": {"per_second": {"480p": 0.0721, "720p": 0.1547},
+                    "min_seconds": 4, "max_seconds": 15},
         "display_name": "Seedance 2.0 Mini Reference-to-Video (fal)",
+    },
+    # --- Meta Muse Video 2 ------------------------------------------------
+    # Narrow schema: prompt / duration (4-30 s) / resolution (720p only) /
+    # aspect_ratio (+ image_url for i2v). No seed, no negative prompt and no
+    # audio toggle — it always generates a soundtrack, which Pallaidium picks
+    # up from the mp4 as a sound strip. See _to_fal_muse_args.
+    "muse-video-2": {
+        "type": "video",
+        "modes": ["t2v", "i2v"],
+        "fal": "meta/muse-video-2/text-to-video",
+        "fal_i2v": "meta/muse-video-2/image-to-video",
+        "muse": True,
+        "supports_negative_prompt": False,
+        "supports_seed": False,
+        "max_width": 1280,
+        "max_height": 720,
+        "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "resolutions": ["720p"],
+        # fal list price 2026-12 (page shows a temporary 50%-off banner).
+        "pricing": {"per_second": 0.08, "min_seconds": 4, "max_seconds": 30,
+                    "currency": "USD"},
+        "display_name": "Meta Muse Video 2 (fal)",
+        "description": "Meta Muse Video 2: 720p video with generated audio, "
+                       "4-30 s. Text-to-video, or image-to-video from the "
+                       "input strip (first frame). Duration = frames / fps.",
     },
     # --- LTX video-to-video ----------------------------------------------
     "ltx-2.3-render-to-real": {
@@ -98,6 +167,8 @@ MODELS = {
         "fal": "fal-ai/ltx-2.3-quality/render-to-real",
         "video_to_video": True,
         "supports_audio_output": True,
+        "resolutions_tier_only": ["480p", "720p"],
+        "pricing": {"per_megapixel": 0.0024075},   # w*h*frames/1e6, rounded up
         "display_name": "LTX 2.3 Render-to-Real (fal)",
         "description": "Turn a 3D / CG / game render into photorealistic video.",
     },
@@ -140,7 +211,10 @@ def route_models():
         entry = {"id": mid, "type": spec["type"], "modes": spec["modes"]}
         for k in ("display_name", "description", "default_steps", "max_ref_images",
                   "needs_speaker_ref", "needs_ref_text", "control_types",
-                  "needs_audio_ref", "supports_audio_output"):
+                  "needs_audio_ref", "supports_audio_output",
+                  "supports_negative_prompt", "supports_seed",
+                  "max_width", "max_height", "pricing",
+                  "aspect_ratios", "resolutions"):
             if k in spec:
                 entry[k] = spec[k]
         data.append(entry)
@@ -203,7 +277,14 @@ def _submit(payload: dict, kind: str):
     if not spec:
         return 400, {"error": f"unknown model {mid!r}"}
 
-    if spec.get("reference"):
+    if spec.get("muse"):
+        # Meta Muse Video 2: t2v, or i2v when the input strip supplied an image.
+        img = _data_url(payload)
+        fal_app = spec["fal_i2v"] if img else spec["fal"]
+        args = _to_fal_muse_args(payload, img)
+        if isinstance(args, tuple):           # (code, error) on bad input
+            return args
+    elif spec.get("reference"):
         # reference-to-video: prompt + lists of reference image/video URLs.
         fal_app = spec["fal"]
         args = _to_fal_ref_args(payload)
@@ -241,6 +322,43 @@ def _submit(payload: dict, kind: str):
     return 200, {"id": job_id, "status": "queued"}
 
 
+_TIER_PX = {"480p": 480, "720p": 720, "1080p": 1080}
+
+
+def _tier(payload: dict, spec: dict) -> str:
+    """Resolution tier nearest the short side of width x height."""
+    tiers = spec.get("resolutions") or spec.get("resolutions_tier_only") or ["480p", "720p"]
+    w, h = payload.get("width"), payload.get("height")
+    if not (w and h):
+        return "720p" if "720p" in tiers else tiers[-1]
+    short = min(int(w), int(h))
+    return min(tiers, key=lambda t: abs(_TIER_PX[t] - short))
+
+
+def _video_size_args(payload: dict, spec: dict) -> dict:
+    """resolution (+ aspect_ratio when the model lists them) for a video job."""
+    out = {}
+    if payload.get("height"):
+        out["resolution"] = _tier(payload, spec)
+    if spec.get("aspect_ratios") and payload.get("width") and payload.get("height"):
+        table = {k: v for k, v in _MUSE_ASPECTS.items() if k in spec["aspect_ratios"]}
+        out["aspect_ratio"] = _nearest_aspect(payload["width"], payload["height"], table)
+    return out
+
+
+def _duration(payload: dict, spec: dict):
+    """frames / fps in whole seconds, clamped to the model's min/max seconds."""
+    if not (payload.get("num_frames") and payload.get("fps")):
+        return None
+    secs = max(1, round(payload["num_frames"] / payload["fps"]))
+    lo, hi = spec.get("min_seconds"), spec.get("max_seconds")
+    dur = min(hi, max(lo, secs)) if lo and hi else secs
+    if dur != secs:
+        print(f"[fal] {payload.get('model')}: {secs} s -> clamped to {dur} s "
+              f"(supported {lo}-{hi} s)")
+    return str(dur) if spec.get("duration_str") else dur
+
+
 def _to_fal_args(payload: dict, spec: dict, kind: str) -> dict:
     """Translate contract fields -> fal arguments (per-model tweaks as needed)."""
     args = {"prompt": payload.get("prompt", "")}
@@ -260,16 +378,64 @@ def _to_fal_args(payload: dict, spec: dict, kind: str) -> dict:
         # Seedance schema = prompt / resolution / duration / seed (+ image_url
         # for i2v). It does NOT accept negative_prompt — fal rejects unknown
         # fields — so map only the supported ones from the contract.
-        if payload.get("num_frames") and payload.get("fps"):
-            args["duration"] = max(1, round(payload["num_frames"] / payload["fps"]))
-        if payload.get("height"):
-            args["resolution"] = "720p" if payload["height"] >= 720 else "480p"
+        dur = _duration(payload, spec)
+        if dur:
+            args["duration"] = dur
+        args.update(_video_size_args(payload, spec))
         if "generate_audio" in payload:
             args["generate_audio"] = bool(payload["generate_audio"])
     if kind == "audio":
         # Seed Audio turns a text prompt into speech; the contract sends the
         # text in `input` (TTS) or `prompt`.
         args["prompt"] = payload.get("input") or payload.get("prompt", "")
+    return args
+
+
+_MUSE_ASPECTS = {"16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1.0,
+                 "4:3": 4 / 3, "3:4": 3 / 4, "21:9": 21 / 9}
+_MUSE_MIN_S, _MUSE_MAX_S = 4, 30
+
+
+def _nearest_aspect(width, height, table: dict) -> str:
+    """Nearest supported aspect-ratio label for width x height (log-space)."""
+    import math
+    r = math.log(float(width) / float(height))
+    return min(table, key=lambda k: abs(math.log(table[k]) - r))
+
+
+def _to_fal_muse_args(payload: dict, image_url: str):
+    """Build args for Meta Muse Video 2 (text-to-video / image-to-video).
+
+    fal accepts only prompt / duration / resolution / aspect_ratio (+ image_url)
+    and rejects unknown fields, so seed / negative_prompt / generate_audio are
+    dropped. Duration = num_frames / fps rounded and clamped to 4..30 s. The
+    aspect ratio is the nearest supported one to the panel's width x height
+    (the input strip's image is already resized to that size, so i2v matches
+    too). Returns a dict, or a (code, error) tuple on unusable input.
+    """
+    prompt = (payload.get("prompt") or "").strip()
+    if not prompt:
+        if not image_url:
+            return 400, {"error": "Muse Video 2 needs a prompt"}
+        prompt = "Bring this image to life with natural, subtle motion."
+    args = {"prompt": prompt[:9964 if image_url else 10000],
+            "resolution": "720p"}
+
+    frames, fps = payload.get("num_frames"), payload.get("fps")
+    if frames and fps:
+        secs = round(float(frames) / float(fps))
+        dur = max(_MUSE_MIN_S, min(_MUSE_MAX_S, secs))
+        if dur != secs:
+            print(f"[fal] Muse Video 2: {frames} frames @ {fps} fps = {secs} s "
+                  f"-> clamped to {dur} s (supported {_MUSE_MIN_S}-{_MUSE_MAX_S} s)")
+        args["duration"] = dur
+
+    w, h = payload.get("width"), payload.get("height")
+    if w and h:
+        args["aspect_ratio"] = _nearest_aspect(w, h, _MUSE_ASPECTS)
+
+    if image_url:
+        args["image_url"] = image_url
     return args
 
 
@@ -324,10 +490,10 @@ def _to_fal_ref_args(payload: dict) -> dict:
         args["video_urls"] = vids
     if auds:
         args["audio_urls"] = auds
-    if payload.get("height"):
-        args["resolution"] = "720p" if payload["height"] >= 720 else "480p"
-    if payload.get("num_frames") and payload.get("fps"):
-        args["duration"] = max(1, round(payload["num_frames"] / payload["fps"]))
+    args.update(_video_size_args(payload, MODELS.get(payload.get("model"), {})))
+    dur = _duration(payload, MODELS.get(payload.get("model"), {}))
+    if dur:
+        args["duration"] = dur
     if "generate_audio" in payload:
         args["generate_audio"] = bool(payload["generate_audio"])
     return args
@@ -363,8 +529,7 @@ def _to_fal_v2v_args(payload: dict) -> dict:
         args["negative_prompt"] = payload["negative_prompt"]
     if payload.get("seed"):
         args["seed"] = payload["seed"]
-    if payload.get("height"):
-        args["resolution"] = "720p" if payload["height"] >= 720 else "480p"
+    args.update(_video_size_args(payload, MODELS.get(payload.get("model"), {})))
     if payload.get("num_frames"):
         args["num_frames"] = int(payload["num_frames"])
     if payload.get("fps"):

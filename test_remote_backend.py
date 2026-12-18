@@ -268,6 +268,56 @@ def main():
     assert txt.MODEL_TYPE == "text" and txt.requires_input_strip is True
     ok("factory builds correct plugin per media type")
 
+    # -- capability hints: a model without seed / negative prompt ----------
+    assert UISec.SEED in vid.UI_SECTIONS and UISec.NEG_PROMPT in vid.UI_SECTIONS
+    muse = remote_base.make_remote_plugin({
+        "id": "muse-video-2", "type": "video", "modes": ["t2v", "i2v"],
+        "supports_negative_prompt": False, "supports_seed": False,
+        "max_width": 1280, "max_height": 720})
+    assert UISec.SEED not in muse.UI_SECTIONS
+    assert UISec.NEG_PROMPT not in muse.UI_SECTIONS and IS.NEG_PROMPT not in muse.INPUTS
+    assert IS.IMAGE in muse.INPUTS and UISec.IMAGE_STRIP in muse.UI_SECTIONS
+    assert muse.uses_standard_input_strip and muse.PARAMS.width == 1280
+    ok("supports_seed / supports_negative_prompt hide controls")
+
+    # -- pricing hint -> cost estimate -------------------------------------
+    assert vid.estimate_cost(121, 24) is None            # no pricing hint
+    muse._pricing = {"per_second": 0.08, "min_seconds": 4, "max_seconds": 30}
+    amt, label = muse.estimate_cost(121, 24)             # 5 s
+    assert abs(amt - 0.40) < 1e-9 and label.startswith("≈ $0.40"), label
+    assert abs(muse.estimate_cost(24, 24)[0] - 0.32) < 1e-9      # clamped to 4 s
+    assert abs(muse.estimate_cost(2000, 24)[0] - 2.40) < 1e-9    # clamped to 30 s
+    ok("pricing hint -> estimated cost (clamped)")
+
+    sd = remote_base.make_remote_plugin({"id": "sd2", "type": "video", "pricing": {
+        "per_second": {"480p": 0.1345, "720p": 0.3034},
+        "min_seconds": 4, "max_seconds": 15}})
+    assert abs(sd.estimate_cost(120, 24, 1280, 720)[0] - 5 * 0.3034) < 1e-9
+    assert abs(sd.estimate_cost(120, 24, 854, 480)[0] - 5 * 0.1345) < 1e-9
+    assert abs(sd.estimate_cost(480, 24, 1280, 720)[0] - 15 * 0.3034) < 1e-9
+    ltx = remote_base.make_remote_plugin({"id": "ltx", "type": "video",
+                                          "pricing": {"per_megapixel": 0.0024075}})
+    amt = ltx.estimate_cost(121, 24, 1920, 1080)[0]      # scaled to 1280x720
+    assert abs(amt - 112 * 0.0024075) < 1e-9, amt        # fal's own example
+    ok("pricing per resolution tier + per megapixel")
+
+    # -- aspect / resolution hints -> X/Y, tier by short side ---------------
+    rd, nt = remote_base.remote_dims, remote_base.nearest_tier
+    assert rd("16:9", "720p") == (1280, 720) and rd("9:16", "720p") == (720, 1280)
+    assert rd("21:9", "720p") == (1680, 720) and rd("16:9", "480p") == (854, 480)
+    assert rd("1:1", "1080p") == (1080, 1080)
+    tiers = ["480p", "720p"]
+    assert nt(1280, 704, tiers) == "720p"     # queue rounds 720 -> 704
+    assert nt(704, 1280, tiers) == "720p"     # portrait
+    assert nt(864, 480, tiers) == "480p"
+    assert nt(1920, 1088, tiers) == "720p"    # snaps to what the model has
+    sd2 = remote_base.make_remote_plugin({"id": "s", "type": "video",
+        "aspect_ratios": ["16:9", "9:16", "bogus"], "resolutions": ["480p", "720p"],
+        "pricing": {"per_second": {"480p": 0.1, "720p": 0.3}}})
+    assert sd2._aspect_ratios == ["16:9", "9:16"] and sd2._resolutions == tiers
+    assert abs(sd2.estimate_cost(120, 24, 1280, 704)[0] - 1.5) < 1e-9   # 720p, not 480p
+    ok("aspect/resolution hints, tier by short side")
+
     # -- mapping: image build_payload + multi-ref upload -------------------
     mi = base.ModelInputs(prompt="a cat", neg_prompt="blur", width=1024,
                           height=1024, steps=20, guidance=4.0, seed=7)

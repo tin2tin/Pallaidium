@@ -598,6 +598,41 @@ def register():
         default=True,
     )
 
+    # Remote video models with fixed aspect ratios / resolution tiers (fal
+    # Muse Video 2, Seedance): these write Resolution X/Y for the model.
+    def _remote_dims_update(self, context):
+        try:
+            from .models.remote_base import apply_remote_dims
+            apply_remote_dims(context)
+        except Exception as e:  # noqa: BLE001
+            print(f"[Remote] could not set resolution: {e}")
+
+    bpy.types.Scene.remote_aspect = bpy.props.EnumProperty(
+        name="Aspect",
+        items=[
+            ("16:9", "16:9", "Landscape"),
+            ("9:16", "9:16", "Portrait"),
+            ("1:1",  "1:1",  "Square"),
+            ("4:3",  "4:3",  "Landscape"),
+            ("3:4",  "3:4",  "Portrait"),
+            ("21:9", "21:9", "Cinemascope"),
+        ],
+        default="16:9",
+        description="Aspect ratio of the remote video (sets Resolution X/Y)",
+        update=_remote_dims_update,
+    )
+    bpy.types.Scene.remote_resolution = bpy.props.EnumProperty(
+        name="Resolution",
+        items=[
+            ("480p",  "480p",  "Short side 480 px"),
+            ("720p",  "720p",  "Short side 720 px"),
+            ("1080p", "1080p", "Short side 1080 px"),
+        ],
+        default="720p",
+        description="Resolution tier of the remote video (sets Resolution X/Y)",
+        update=_remote_dims_update,
+    )
+
     bpy.types.Scene.minimax_subject = bpy.props.StringProperty(
         name="minimax_subject", default=""
     )
@@ -1917,6 +1952,8 @@ def unregister():
     del bpy.types.Scene.image_path
     del bpy.types.Scene.sound_path
     del bpy.types.Scene.remote_generate_audio
+    del bpy.types.Scene.remote_aspect
+    del bpy.types.Scene.remote_resolution
     del bpy.types.Scene.ltx_middle_images_json
     del bpy.types.Scene.refine_sd
     del bpy.types.Scene.aurasr

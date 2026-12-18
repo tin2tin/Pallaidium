@@ -160,6 +160,11 @@ Each model entry is `{"id", "type", "modes"}` in v0.1. Pallaidium reads these
 | `needs_ref_text` | bool | TTS model accepts a reference transcript |
 | `needs_audio_ref` | bool | **Video** model accepts a reference audio clip (e.g. Seedance reference-to-video). Shows an Audio Ref. picker. |
 | `supports_audio_output` | bool | **Video** model can generate a soundtrack. Shows a *Generate Audio* toggle whose state is sent as `generate_audio`. |
+| `supports_negative_prompt` | bool | Default `true`. `false` hides the Negative Prompt field (e.g. Meta Muse Video 2). |
+| `supports_seed` | bool | Default `true`. `false` hides the Seed controls (e.g. Meta Muse Video 2). |
+| `pricing` | object | Optional price, shown as *Estimated cost* under Frames and logged per job: `{"per_second": 0.08, "min_seconds": 4, "max_seconds": 30, "per_run": 0, "currency": "USD"}`. Length = frames / fps rounded to whole seconds and clamped to min/max. `per_second` may also be `{"480p": x, "720p": y}` (720p when height ≥ 720). `per_megapixel` charges width × height × frames / 1e6 rounded up, at the tier's short side. All keys are optional. |
+| `aspect_ratios` | list[str] | **Video**: fixed aspect ratios (`16:9`, `9:16`, `1:1`, `4:3`, `3:4`, `21:9`). Replaces X/Y with an *Aspect* dropdown that writes X/Y; picking the model also sets X/Y. |
+| `resolutions` | list[str] | **Video**: resolution tiers (`480p`, `720p`, `1080p`), shown as a *Resolution* dropdown when there is more than one. A backend should pick the tier nearest the **short side** of width × height: the queue rounds sizes to multiples of 32 (720 → 704). |
 | `control_types` | list[str] | Allowed control maps, e.g. `["canny","depth","pose"]` |
 | `default_steps` | int | Default inference steps shown in the UI |
 | `default_guidance` | float | Default guidance scale |

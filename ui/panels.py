@@ -360,13 +360,43 @@ class SEQUENCER_PT_pallaidium_panel(Panel):  # UI
             layout = layout.box()
             layout.use_property_split = True
             layout.use_property_decorate = False
-            if _has(UISection.RESOLUTION):
+            _r_aspects = getattr(plugin, "_aspect_ratios", None) or []
+            _r_tiers = getattr(plugin, "_resolutions", None) or []
+            if _has(UISection.RESOLUTION) and type == "movie" and (_r_aspects or _r_tiers):
+                # Remote model with fixed aspect ratios / tiers: choose those,
+                # they write X/Y (see models.remote_base.apply_remote_dims).
+                col = layout.column(align=True)
+                if _r_aspects:
+                    col.prop(context.scene, "remote_aspect", text="Aspect")
+                if len(_r_tiers) > 1:
+                    col.prop(context.scene, "remote_resolution", text="Resolution")
+                _ok = (context.scene.remote_aspect in _r_aspects or not _r_aspects) and \
+                      (context.scene.remote_resolution in _r_tiers or not _r_tiers)
+                _sz = f"{context.scene.generate_movie_x} × {context.scene.generate_movie_y}"
+                if len(_r_tiers) == 1:
+                    _sz += f"  ({_r_tiers[0]})"
+                col.label(text=_sz if _ok else f"{_sz}  (not supported, will snap)",
+                          icon="INFO" if _ok else "ERROR")
+            elif _has(UISection.RESOLUTION):
                 col = layout.column(align=True)
                 col.prop(context.scene, "generate_movie_x", text="X")
                 col.prop(context.scene, "generate_movie_y", text="Y")
             col = layout.column(align=True)
             if _has(UISection.FRAMES):
                 col.prop(context.scene, "generate_movie_frames", text="Frames")
+            # Remote models that advertise a price: show the per-job estimate.
+            _est_fn = getattr(plugin, "estimate_cost", None)
+            if _est_fn is not None:
+                try:
+                    _r = context.scene.render
+                    _est = _est_fn(context.scene.generate_movie_frames,
+                                   _r.fps / (_r.fps_base or 1.0),
+                                   context.scene.generate_movie_x,
+                                   context.scene.generate_movie_y)
+                except Exception:  # noqa: BLE001
+                    _est = None
+                if _est:
+                    col.label(text=f"Estimated cost {_est[1]}", icon="INFO")
             if type == "movie" and _has(UISection.AUDIO_OUTPUT):
                 col.prop(context.scene, "remote_generate_audio", text="Generate Audio")
             if _has(UISection.AUDIO_DURATION):

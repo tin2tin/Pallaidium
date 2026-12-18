@@ -3,7 +3,7 @@
   "label": "fal.ai (cloud)",
   "entry": "fal_adapter.py",
   "order": 2,
-  "description": "Forwards generation to fal.ai cloud models (FLUX image, Seedance video, ...). Requires a fal.ai API key in the Remote Backend Key field below.",
+  "description": "Forwards generation to fal.ai cloud models (FLUX image, Seedance / Meta Muse Video 2 / LTX video, ...). Requires a fal.ai API key in the Remote Backend Key field below.",
   "default_port": 8000,
   "config_fields": [
     {

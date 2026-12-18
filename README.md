@@ -217,6 +217,16 @@ excluded from the built add-on.
 
 ## Change Log
 
+2026-12-18: Add: **Meta Muse Video 2 (fal)** in the fal.ai connector — 720p video with generated sound, 4 to 30 seconds. Press **Stop/Start Backend** and **Refresh Remote Models** to see it.
+- Without an input strip it makes text-to-video. With an image or movie strip it makes image-to-video from the strip's first frame.
+- **Frames ÷ fps** sets the length in whole seconds, kept within 4 to 30. The output is always 720p.
+- **Aspect** (16:9, 9:16, 1:1, 4:3, 3:4, 21:9) replaces X/Y for Muse Video 2 and all Seedance models, and Seedance also gets a **Resolution** choice (480p / 720p, and 1080p for Seedance 2.0 and 1.0). Choosing the model sets X/Y to a size it supports. Seedance now gets the aspect ratio you chose; before, fal picked one.
+- Fix: Seedance ran at **480p** when 720p was set, because the queue rounds 720 to 704. The resolution is now taken from the short side, so portrait clips are right too.
+- Fix: Seedance gets its length as text, as its fal schema asks, kept within 2 to 12 s for 1.0 and 4 to 15 s for 2.0 Mini.
+- The sound comes in as its own strip. The model has no seed and no negative prompt, so those fields are hidden. Remote models can now hide them with `supports_seed` / `supports_negative_prompt`.
+- **Estimated cost** shows under Frames for remote models whose connector declares a `pricing` hint, and the estimate is logged when the job is sent. The fal.ai connector now has prices for Muse Video 2 ($0.08/s), all Seedance models (480p or 720p rate, chosen by height) and LTX 2.3 Render-to-Real (per megapixel). Seed Audio and FLUX have no estimate. This is an estimate from fal's list prices; fal bills the actual price.
+- Fix: Seedance 2.0 and 2.0 Fast now get a length between 4 and 15 s. Shorter or longer clips were rejected by fal.
+
 2026-12-10: Add: **Recast** for Ideogram 4.6 dev — keep the composition, poses and eye lines of a film still or contact sheet, and replace its actors and location with your own references.
 - **Source:** the input strip (one still, or a sheet of several). Stills are found automatically and each one is edited on its own, then reassembled. A Box Editor layout as the prompt sets the stills by hand: one box each.
 - **Cast:** turn on **Recast**, pick your images under **Ref.** and give each a **Role**: `man`, `woman: curly red hair, freckles`, `location: white columns, a glass dome, purple ferns`. Describe the location, or the old background tends to stay.
