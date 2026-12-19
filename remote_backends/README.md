@@ -15,6 +15,7 @@ Blender's own Python. **No `pip install`, no console.**
    - **Mock** — tiny canned media; verifies the wiring with zero setup.
    - **ComfyUI** — forwards to a running ComfyUI (set the ComfyUI URL field; start ComfyUI first).
    - **fal.ai** — cloud models; paste your key in **Remote Backend Key**.
+   - **Pixel Router** — choose an Auto image or video model and enter a [sandbox key](https://pixelrouter.ai/dashboard?mode=sandbox&tab=keys) in Remote Backend Key to get sample media.
    - **Custom URL** — connect to a backend you started yourself (type its URL).
 4. Click **Start Backend**. The add-on launches the adapter on a free port, fills
    in the URL, and loads the models. Generate as usual; click **Stop Backend** when done.
@@ -92,3 +93,19 @@ python mock_backend.py    --port 8000
 `GET /v1/jobs/{id}`. A backend only needs the endpoints for the capabilities it
 offers. See [`../docs/BACKEND_CONTRACT_EXTENSIONS.md`](../docs/BACKEND_CONTRACT_EXTENSIONS.md)
 for discovery hints (`display_name`, `max_ref_images`, `default_steps`, …).
+
+## Pixel Router
+
+Only text prompts are sent. The adapter maps dimensions to the closest of
+16:9, 9:16 and 1:1. Live video duration is rounded to whole seconds (1–20).
+A sandbox key returns test media and uses simulated funds. A live key spends
+real funds on every generation, including queue repeats. Each image is capped
+at USD 0.25 and each video at USD 2. The adapter quotes Auto, pins its model
+and price, then checks the balance before submitting. See [API details](https://pixelrouter.ai/docs).
+
+The Remote Backend Key is shared by adapters. Replace it before switching
+services and clear it before sharing preferences. Stopping a local job cannot
+cancel provider billing. Check your dashboard before retrying failures.
+The adapter keeps up to 256 jobs in memory. Download results before stopping it.
+
+Run the offline integration tests with `python test_pixelrouter.py` from the project root.

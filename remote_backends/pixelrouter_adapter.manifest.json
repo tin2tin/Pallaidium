@@ -1,0 +1,10 @@
+{
+  "id": "pixelrouter",
+  "label": "Pixel Router",
+  "entry": "pixelrouter_adapter.py",
+  "description": "Text to image or video. Test keys return samples. Live keys spend up to $0.25 per image or $2 per clip. Replace the shared Remote Backend Key when switching adapters.",
+  "order": 5,
+  "default_port": 8000,
+  "config_fields": [{"key":"PIXELROUTER_API_KEY","pref":"remote_backend_key","type":"secret","label":"Pixel Router API key","default":""}],
+  "supports_workflow_import": false
+}
