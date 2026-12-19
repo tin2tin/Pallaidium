@@ -1,0 +1,10 @@
+{
+  "id": "pixeldojo",
+  "label": "PixelDojo",
+  "entry": "pixeldojo_adapter.py",
+  "description": "Generate or edit images and clips with PixelDojo. Selected sources are uploaded. Jobs spend credits. Set the Remote Backend Key for this provider.",
+  "order": 4,
+  "default_port": 8000,
+  "config_fields": [{"key":"PIXELDOJO_API_KEY","pref":"remote_backend_key","type":"secret","label":"PixelDojo API key","default":""}],
+  "supports_workflow_import": false
+}

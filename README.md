@@ -155,6 +155,7 @@ In **Preferences → Add-ons → Pallaidium**, find the **Remote Backend** box:
    - **ComfyUI** — forwards to a running ComfyUI (set the **ComfyUI URL** field;
      start ComfyUI first).
    - **fal.ai** — cloud models; paste your key in **Remote Backend Key**.
+   - **PixelDojo** — generate or edit images and video with a PixelDojo API key and credits.
    - **Custom URL** — connect to a backend you started yourself (type its URL +
      optional key; falls back to `PALLAIDIUM_BACKEND_URL` / `PALLAIDIUM_BACKEND_KEY`).
 3. Click **Start Backend**. Pallaidium launches the connector with Blender's own
@@ -202,7 +203,7 @@ for complex graphs). Full convention:
 ### Other backends
 
 The contract is **provider-agnostic** — any server implementing it works, and you
-can switch with the Adapter dropdown. Beyond the three bundled connectors:
+can switch with the Adapter dropdown. Beyond the bundled connectors:
 
 - **[LocalAI](https://localai.io/)** and other OpenAI-compatible servers — point
   **Custom URL** at them (image/audio via `/v1/images/generations`,
@@ -211,7 +212,7 @@ can switch with the Adapter dropdown. Beyond the three bundled connectors:
   into `remote_backends/` and it appears in the Adapter dropdown, no add-on
   changes needed. See `remote_backends/README.md` § *Write your own connector*.
 
-The example connectors (mock, ComfyUI, fal.ai) ship in `remote_backends/`, are
+The example connectors (mock, ComfyUI, fal.ai, PixelDojo) ship in `remote_backends/`, are
 **stdlib-only** (so Pallaidium can launch them with Blender's Python), and are
 excluded from the built add-on.
 
